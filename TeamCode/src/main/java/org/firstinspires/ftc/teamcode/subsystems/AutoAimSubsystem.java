@@ -51,7 +51,8 @@ public class AutoAimSubsystem extends Subsystem {
     public static double turretZeroDirectionDeg = 0;
 
     // Distance (in) -> velocity (ticks/s) table, 5 points, flat past the ends. Edit live in Panels.
-    // Measured Nov 18 2026 on bot 1.0 (Red audience CELL); same speed straight or angled. Re-check on bot 1.5.
+    // TODO: NOT tuned for bot 1.5 yet. These numbers were measured Nov 18 2026 on bot 1.0 (Red audience CELL; same
+    // speed straight or angled). Re-measure on bot 1.5 and replace them.
     public static double dist1 = 33, dist2 = 44, dist3 = 50, dist4 = 55, dist5 = 60;
     public static double pollenVel1 = 1300, pollenVel2 = 1320, pollenVel3 = 1340, pollenVel4 = 1380, pollenVel5 = 1440;
 
