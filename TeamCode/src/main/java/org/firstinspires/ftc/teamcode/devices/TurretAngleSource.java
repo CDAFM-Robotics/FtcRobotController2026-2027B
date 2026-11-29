@@ -29,6 +29,9 @@ public interface TurretAngleSource {
     /** Declare that the turret is at {@code turretDeg} right now (absolute start, or calibration's "zero here"). */
     void setHome(double turretDeg);
 
+    /** True when the source has a reason to doubt its own home (default: never). Shown on the Driver Station. */
+    default boolean isHomeDoubtful() { return false; }
+
     /** Forget the home. */
     void clearHome();
 }

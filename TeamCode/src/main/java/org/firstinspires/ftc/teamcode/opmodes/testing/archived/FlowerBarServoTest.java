@@ -1,23 +1,23 @@
 package org.firstinspires.ftc.teamcode.opmodes.testing.archived;
 
-import com.qualcomm.robotcore.eventloop.opmode.Disabled;
-
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Servo;
 
 /**
- * Finds the Flower bar's UP and DOWN positions. Moves only flowerBarServo (goBILDA Speed servo, Control Hub servo
- * port 5). The servo is not commanded during init; it goes to START_POSITION when Start is pressed and is clamped to
+ * Finds the Flower bar's UP and DOWN positions. Moves only wedgeServo (goBILDA Speed servo). The servo is not
+ * commanded during init; it goes to START_POSITION when Start is pressed and is clamped to
  * [MIN_POSITION, MAX_POSITION].
  *
- * gamepad1: dpad up/down +/-0.01 | RB/LB +/-0.05 | A save DOWN | Y save UP | X go to DOWN | B go to UP
+ * Re-enabled Nov 28 2026: the bar sat DOWN at IntakeSubsystem's init position (POSITION_SERVO_WEDGE_UP). It now
+ * starts at that same position, so pressing Start does not move it from where the TeleOp init leaves it.
+ *
+ * gamepad1: dpad up/down +/-0.01 | dpad right/left (or RB/LB) +/-0.05 | A save DOWN | Y save UP | X go to DOWN | B go to UP
  */
-@Disabled   // Nov 20: hidden for competition; remove this line to use it
 @TeleOp(name = "Flower Bar Servo Test", group = "Testing")
 public class FlowerBarServoTest extends LinearOpMode {
 
-    private static final double START_POSITION = 0.50;   // mid-range; at 0.30 the bar was driven into its up hard stop
+    private static final double START_POSITION = org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem.POSITION_SERVO_WEDGE_UP;   // where TeleOp init puts it
     private static final double MIN_POSITION   = 0.00;
     private static final double MAX_POSITION   = 1.00;   // full range: direction of 'up' not yet known
     private static final double FINE_STEP      = 0.01;
@@ -33,7 +33,7 @@ public class FlowerBarServoTest extends LinearOpMode {
         Servo bar = hardwareMap.tryGet(Servo.class, "wedgeServo");
 
         while (opModeInInit()) {
-            telemetry.addData("flowerBarServo", bar == null ? "NOT FOUND in robot configuration" : "found");
+            telemetry.addData("wedgeServo", bar == null ? "NOT FOUND in robot configuration" : "found");
             telemetry.addLine("The servo will not move until Start. It then goes to " + START_POSITION + ".");
             telemetry.update();
         }
@@ -44,7 +44,7 @@ public class FlowerBarServoTest extends LinearOpMode {
         double savedUp = Double.NaN;
         bar.setPosition(position);
 
-        boolean prevUp = false, prevDown = false, prevRB = false, prevLB = false;
+        boolean prevUp = false, prevDown = false, prevRB = false, prevLB = false, prevRight = false, prevLeft = false;
         boolean prevA = false, prevY = false, prevX = false, prevB = false;
 
         while (opModeIsActive()) {
@@ -52,6 +52,8 @@ public class FlowerBarServoTest extends LinearOpMode {
 
             if (gamepad1.dpad_up && !prevUp)          target += FINE_STEP;
             if (gamepad1.dpad_down && !prevDown)      target -= FINE_STEP;
+            if (gamepad1.dpad_right && !prevRight)    target += COARSE_STEP;
+            if (gamepad1.dpad_left && !prevLeft)      target -= COARSE_STEP;
             if (gamepad1.right_bumper && !prevRB)     target += COARSE_STEP;
             if (gamepad1.left_bumper && !prevLB)      target -= COARSE_STEP;
             if (gamepad1.a && !prevA)                 savedDown = position;
@@ -61,6 +63,7 @@ public class FlowerBarServoTest extends LinearOpMode {
 
             prevUp = gamepad1.dpad_up;     prevDown = gamepad1.dpad_down;
             prevRB = gamepad1.right_bumper; prevLB = gamepad1.left_bumper;
+            prevRight = gamepad1.dpad_right; prevLeft = gamepad1.dpad_left;
             prevA = gamepad1.a; prevY = gamepad1.y; prevX = gamepad1.x; prevB = gamepad1.b;
 
             // Round to 0.01 so repeated steps do not drift (0.30 - 0.01 * 3 stays 0.27).
@@ -75,7 +78,7 @@ public class FlowerBarServoTest extends LinearOpMode {
                 double estMs = degrees / 60.0 * SEC_PER_60_DEG * 1000.0;
                 telemetry.addData("DOWN -> UP travel", "%.0f deg, ~%.0f ms unloaded (check by eye)", degrees, estMs);
             }
-            telemetry.addLine("dpad up/down: +/-0.01 | RB/LB: +/-0.05 | A: save DOWN | Y: save UP | X: go DOWN | B: go UP");
+            telemetry.addLine("dpad up/down: +/-0.01 | dpad right/left or RB/LB: +/-0.05 | A: save DOWN | Y: save UP | X: go DOWN | B: go UP");
             telemetry.addLine("Allowed range " + MIN_POSITION + " - " + MAX_POSITION);
             telemetry.update();
         }

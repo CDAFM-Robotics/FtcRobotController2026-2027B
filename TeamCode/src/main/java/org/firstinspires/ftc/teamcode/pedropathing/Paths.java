@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedropathing;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
+import static com.pedropathing.api.Paths.path;
 
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
@@ -57,6 +58,88 @@ public class Paths {
     public static final Pose POSE_PUSH_END_RED_GARDEN    = redPoseFactory.of(11.79, 106.54, 180);
     public static final Pose POSE_PUSH_START_BLUE_GARDEN = blue180.of(11.79, 82.54, 180);    // 180-rot of the Red push start
     public static final Pose POSE_PUSH_END_BLUE_GARDEN   = blue180.of(11.79, 106.54, 180);   // 180-rot of the Red push end
+
+    // --- Garden cycle autos: sweep the Garden corner, cycle the far flower, cross back, cycle the near flower, park.
+    //     All numbers are Red; Blue feeds the same numbers through blue180 (180-deg rotation about the field center). ---
+    public static final GardenCyclePaths RED_GARDEN_CYCLE = new GardenCyclePaths(redPoseFactory);
+    public static final GardenCyclePaths BLUE_GARDEN_CYCLE = new GardenCyclePaths(blue180);
+
+    public static class GardenCyclePaths {
+
+        /** One tile from the Garden corner, facing the red wall (the Garden). */
+        public final Pose start;
+        /** Driven straight forward into the red wall. */
+        public final Pose wall;
+        /** Turned ~20 deg right. A square robot can't rotate while flush in the corner, so the turn happens over a short
+         *  nudge off both walls rather than in place. */
+        public final Pose sweep;
+        /** Far side of the field, already facing the far flower. */
+        public final Pose far;
+        public final Pose farFlower;
+        /** Back on the Garden side, already facing the near flower. */
+        public final Pose near;
+        public final Pose nearFlower;
+        public final Pose park;
+
+        private GardenCyclePaths(PoseFactory f) {
+            // Flower headings point along the far->farFlower and near->nearFlower lines so the intake leads straight in.
+            final double farFlowerHeading = Math.toDegrees(Math.atan2(125 - 128, 48 - 36));    // -14.04
+            final double nearFlowerHeading = Math.toDegrees(Math.atan2(48 - 12, 12 - 36));     // 123.69
+
+            start = f.of(36, 9, 180);
+            wall = f.of(9, 9, 180);
+            sweep = f.of(10, 12, 160);
+            far = f.of(36, 128, farFlowerHeading);
+            farFlower = f.of(48, 125, farFlowerHeading);
+            near = f.of(36, 12, nearFlowerHeading);
+            nearFlower = f.of(12, 48, nearFlowerHeading);
+            park = f.of(12, 94, 90);
+        }
+
+        /** Path 1: forward to the wall, turn slightly right to knock the ball out of the corner, cross to the far side. */
+        public Path startToFar() {
+            return path(
+                    line(start, wall).constant(start),
+                    line(wall, sweep).linear(wall, sweep),
+                    line(sweep, far).linear(sweep, far));
+        }
+
+        /** Path 2: out to the far flower and back. */
+        public Path farFlowerCycle() {
+            return path(pickupFarFlower(), farFlowerToFar());
+        }
+
+        public Path pickupFarFlower() {
+            return line(far, farFlower).constant(far);
+        }
+
+        public Path farFlowerToFar() {
+            return line(farFlower, far).constant(far);
+        }
+
+        /** Path 3: back across the field to the Garden side. */
+        public Path farToNear() {
+            return line(far, near).linear(far, near);
+        }
+
+        /** Path 4: out to the near flower and back. */
+        public Path nearFlowerCycle() {
+            return path(pickupNearFlower(), nearFlowerToNear());
+        }
+
+        public Path pickupNearFlower() {
+            return line(near, nearFlower).constant(near);
+        }
+
+        public Path nearFlowerToNear() {
+            return line(nearFlower, near).constant(near);
+        }
+
+        /** Path 5: to the parking zone. */
+        public Path nearToPark() {
+            return line(near, park).linear(near, park);
+        }
+    }
 
     public static class RedGardenPaths {
 

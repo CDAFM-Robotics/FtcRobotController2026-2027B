@@ -17,8 +17,9 @@ import java.util.function.BooleanSupplier;
  * and the turret test OpModes use them directly; this class owns one of each and runs them in the right order.
  *
  * Every loop:
- *  - Turret: always points Pollen at our CELL. That needs the turret homed and the field pose known (alliance picked
- *    and a position reset done); until then it holds mechanical zero.
+ *  - Turret: points Pollen at our CELL. That needs the turret homed and the field pose known (alliance picked and
+ *    a position reset done); until then it holds mechanical zero. In the centre two tile rows, where neither CELL
+ *    can be reached (AutoAimSubsystem.isInNoAimZone), it stops and holds the angle it had on entering.
  *  - Flywheel: spins at the speed for the current distance to the CELL while the spin-up binding is on, otherwise
  *    stops. The speed comes from the distance -> velocity table in AutoAimSubsystem (dist1..5 / pollenVel1..5).
  *    TODO: that table is NOT tuned for bot 1.5 yet (the numbers are bot 1.0's, measured Nov 18 2026). Tune it.
@@ -38,6 +39,7 @@ public class ShooterSubsystem extends Subsystem {
     private final TurretSubsystem turret;
 
     private BooleanSupplier spinUp = () -> false;
+    private boolean wasInNoAimZone = false;
 
     /**
      * @param pose                   field pose + alliance (the LocalizerSubsystem in TeleOp)
@@ -71,8 +73,11 @@ public class ShooterSubsystem extends Subsystem {
         return isSpinning() && Math.abs(launcher.getPollenCurrentVelocity()) >= launcher.getPollenTargetVelocity() - readyBandTicks;
     }
 
-    /** The turret is following the CELL (homed and pose known) rather than holding mechanical zero. */
-    public boolean isAiming() { return turret.isHomed() && autoAim.isAvailable(); }
+    /** The turret is following the CELL: homed, pose known and outside the no-aim zone. */
+    public boolean isAiming() { return turret.isHomed() && autoAim.isAvailable() && !autoAim.isInNoAimZone(); }
+
+    /** Robot is in the centre two tile rows: the turret holds still. */
+    public boolean isInNoAimZone() { return autoAim.isInNoAimZone(); }
 
     /** Aiming and settled on the CELL. */
     public boolean isTurretOnTarget() { return isAiming() && turret.isOnTarget(); }
@@ -106,11 +111,16 @@ public class ShooterSubsystem extends Subsystem {
     @Override
     public void update() {
         autoAim.update();
+        boolean inNoAimZone = autoAim.isInNoAimZone();
         if (isAiming()) {
             turret.setAimDeg(autoAim.getTurretTargetDeg());   // unwinds across the seam when it must
+        } else if (inNoAimZone) {
+            // Hold where it is: freeze at the current angle on entering, then leave the target alone.
+            if (!wasInNoAimZone && turret.isHomed()) turret.setTargetDeg(turret.getAngleDeg());
         } else if (turret.isHomed()) {
             turret.setTargetDeg(TurretSubsystem.homeAngleDeg);
         }
+        wasInNoAimZone = inNoAimZone;
         turret.update();
         launcher.update();   // pulls this loop's table speed from autoAim
     }

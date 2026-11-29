@@ -50,6 +50,12 @@ public class AutoAimSubsystem extends Subsystem {
     // moves the travel limits, which stay centred on mechanical zero to protect the cord.
     public static double turretZeroDirectionDeg = 0;
 
+    // No-aim zone: the centre two rows of tiles (3rd and 4th from the audience wall). From there a shot cannot reach
+    // either CELL, because both openings face away from the robot. Field is 141.5 in = 6 tiles of 23.58 in, so the
+    // two centre rows run from y = 47.17 to y = 94.33, at any x. Judged by the robot's centre.
+    public static double noAimZoneMinY = 47.17;
+    public static double noAimZoneMaxY = 94.33;
+
     // Distance (in) -> velocity (ticks/s) table, 5 points, flat past the ends. Edit live in Panels.
     // TODO: NOT tuned for bot 1.5 yet. These numbers were measured Nov 18 2026 on bot 1.0 (Red audience CELL; same
     // speed straight or angled). Re-measure on bot 1.5 and replace them.
@@ -78,6 +84,11 @@ public class AutoAimSubsystem extends Subsystem {
     }
 
     public boolean isAvailable() { return pose.isPoseKnown(); }
+
+    /** Pose known and the robot's centre is in the centre two tile rows, where neither CELL can be reached. */
+    public boolean isInNoAimZone() {
+        return isAvailable() && pose.getY() > noAimZoneMinY && pose.getY() < noAimZoneMaxY;
+    }
 
     public double getTargetX() { return pose.getAlliance() == Alliance.BLUE ? blueHiveX : redHiveX; }
     public double getTargetY() { return getTargetCell() == CellSide.AUDIENCE ? audienceCellY : farCellY; }
@@ -168,6 +179,7 @@ public class AutoAimSubsystem extends Subsystem {
             return;
         }
         telemetry.addLine("TARGET: " + cellName() + "  (auto: the CELL on your half of the field)");
+        if (isInNoAimZone()) telemetry.addLine("NO-AIM ZONE (centre two tile rows): the CELLS cannot be reached from here");
         telemetry.addData("Pollen dist / base vel", "%.1f in / %.0f", getPollenDistance(), getPollenBaseVelocity());
         telemetry.addData("Turret aim", "%.1f deg%s", getTurretTargetDeg(),
                 isTurretTargetInRange() ? "" : "  OUT OF TURRET RANGE - turn the robot");

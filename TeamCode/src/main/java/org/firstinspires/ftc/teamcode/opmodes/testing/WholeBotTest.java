@@ -18,11 +18,13 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *   sticks          field-centric drive (left stick move, right stick turn)
  *   Share / Back    hold: reset the position to our Garden corner
  *   B / X           before Start only: alliance Red / Blue
- *   right trigger   run the intake
- *   right bumper    pull the intake in (retract the extender)
- *   left bumper     extend the intake
- *   left trigger    Flower bar down while held
- *   The intake motor runs while any of those four is pressed and stops when none is.
+ *   right trigger   held: intake forward, extender at INIT (furthest in)
+ *   right bumper    held: intake forward, extender at retracted
+ *   left bumper     held: intake forward, extender out
+ *   Circle / B      press to toggle Flower pickup: bar down, intake forward, extender at retracted
+ *   left trigger    held: intake in reverse, extender at retracted (the transfer does not run for this)
+ *   Triangle / Y    press: restart the extender servos after they have shut themselves off
+ *   Nothing held (and Flower pickup off): intake stopped, extender at retracted. Retracted beats extended if both are asked for.
  *
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up
@@ -43,9 +45,6 @@ public class WholeBotTest extends ModularOpMode {
     private IntakeSubsystem intakeSubsystem;
     private TransferSubsystem transferSubsystem;
     private MecanumDriveTrainSubsystem mecanumDriveTrainSubsystem;
-
-    // gp1 LB sets this, gp1 RB clears it; the extender stays where it was last sent.
-    private boolean extenderOut = false;
 
     @Override
     protected void preload() {
@@ -68,10 +67,10 @@ public class WholeBotTest extends ModularOpMode {
         intakeSubsystem = new IntakeSubsystem(
                 hardwareMap, telemetry, "intakeMotor", "leftExtenderServo", "rightExtenderServo", "wedgeServo");
         intakeSubsystem.setBindings(bindingManager,
-                () -> intakeRunning() ? intakeMotorSpeed : 0.0,
-                () -> extenderOut,
+                () -> intakeReversing() ? -intakeMotorSpeed : (intakeRunning() ? intakeMotorSpeed : 0.0),
+                this::extenderOut,
                 this::flowerBar,
-                () -> false);
+                this::extenderInit);   // nothing held: retracted (IntakeSubsystem's default)
         registerSubsystem(intakeSubsystem);
 
         transferSubsystem = new TransferSubsystem(hardwareMap, "transferMotor", "pollenGateServo");
@@ -93,15 +92,40 @@ public class WholeBotTest extends ModularOpMode {
         registerSubsystem(mecanumDriveTrainSubsystem);
     }
 
-    /** gp1 LT: Flower bar down while held. */
+    // gp1 Circle / B toggles this. Off at Start.
+    private boolean flowerMode = false;
+    private boolean prevCircle = false;
+    private boolean prevTriangle = false;
+
+    /** Flower pickup is toggled on: bar down, intake forward, extender retracted. */
     private boolean flowerBar() {
+        return flowerMode;
+    }
+
+    /** gp1 RB, the Flower bar (Circle) or reverse (LT) held: extender at its retracted position. */
+    private boolean extenderRetracted() {
+        return gamepad1.right_bumper || flowerBar() || intakeReversing();
+    }
+
+    /** gp1 RT held, and nothing asking for retracted or extended: extender at INIT (furthest in). */
+    private boolean extenderInit() {
+        return gamepad1.right_trigger > triggerThreshold && !extenderRetracted() && !gamepad1.left_bumper;
+    }
+
+    /** gp1 LB held, and nothing asking for retracted: extender out. */
+    private boolean extenderOut() {
+        return gamepad1.left_bumper && !extenderRetracted();
+    }
+
+    /** gp1 LT held: intake in reverse. Beats the forward controls. */
+    private boolean intakeReversing() {
         return gamepad1.left_trigger > triggerThreshold;
     }
 
-    /** The intake motor runs while any gp1 intake control is pressed. */
+    /** The intake motor runs forward while any gp1 intake control is pressed (and reverse is not). */
     private boolean intakeRunning() {
-        return gamepad1.right_trigger > triggerThreshold || gamepad1.right_bumper
-                || flowerBar() || gamepad1.left_bumper;
+        return !intakeReversing() && (gamepad1.right_trigger > triggerThreshold || gamepad1.right_bumper
+                || flowerBar() || gamepad1.left_bumper);
     }
 
     /** gp2 RT: shoot. */
@@ -117,6 +141,7 @@ public class WholeBotTest extends ModularOpMode {
     @Override
     public void init_loop() {
         super.init_loop();
+        prevCircle = gamepad1.b;   // B picks Red before Start; don't let that press toggle Flower pickup at Start
         localizerSubsystem.addTelemetry(telemetry);
     }
 
@@ -124,18 +149,27 @@ public class WholeBotTest extends ModularOpMode {
     public void loop() {
         LoopProfiler.begin();
 
-        // Extender: LB sends it out, RB pulls it in (RB wins if both are held).
-        if (gamepad1.left_bumper) extenderOut = true;
-        if (gamepad1.right_bumper) extenderOut = false;
+        // gp1 Circle / B: toggle Flower pickup on each press.
+        boolean circleNow = gamepad1.b;
+        if (circleNow && !prevCircle) flowerMode = !flowerMode;
+        prevCircle = circleNow;
+
+        // gp1 Triangle / Y: restart the extender servos (signal off for a moment, then on again).
+        boolean triangleNow = gamepad1.y;
+        if (triangleNow && !prevTriangle) intakeSubsystem.restartExtender();
+        prevTriangle = triangleNow;
 
         localizerSubsystem.addTelemetry(telemetry);
         shooterSubsystem.addTelemetry(telemetry);
         telemetry.addData("Gate", gateOpen() ? "OPEN"
                 : (shooting() ? "waiting for flywheel" : "closed"));
-        telemetry.addData("Intake", "%s   extender %s   Flower bar %s", intakeRunning() ? "RUNNING" : "off",
-                extenderOut ? "OUT" : "in", intakeSubsystem.isWedgeDown() ? "DOWN" : "up");
+        telemetry.addData("Intake", "%s   extender %s   Flower bar %s",
+                intakeReversing() ? "REVERSE" : (intakeRunning() ? "RUNNING" : "off"),
+                extenderOut() ? "OUT" : (extenderInit() ? "init" : "retracted"),
+                intakeSubsystem.isWedgeDown() ? "DOWN" : (flowerMode ? "lowering" : "up"));
+        if (intakeSubsystem.isExtenderRestarting()) telemetry.addLine("Extender servos restarting...");
         telemetry.addData("Transfer", transferSubsystem.getMode());
-        telemetry.addLine("gp1: RT intake | RB pull in | LB extend | LT Flower bar | hold Share: reset position");
+        telemetry.addLine("gp1: RT intake (init) | RB intake (retracted) | LB intake (extended) | Circle Flower pickup on/off | LT reverse | Triangle restart extender | hold Share: reset position");
         telemetry.addLine("gp2: RB spin up | RT shoot");
 
         LoopProfiler.mark("opmode");

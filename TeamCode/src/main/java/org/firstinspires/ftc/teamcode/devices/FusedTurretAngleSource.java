@@ -33,9 +33,22 @@ public class FusedTurretAngleSource implements TurretAngleSource {
     // press setHomeHere() exactly at true zero instead, leave this at 0 (the two would otherwise stack).
     public static double zeroOffsetDeg = 0;   // set from Turret Fusion Test's "zeroOffsetDeg for 0 here" at true zero
 
+    // How the two are combined (changed Nov 28 2026). The reported angle is the ENCODER angle plus a slowly learned
+    // correction toward the Axon. The Axon reading used to be reported directly, but its analog feedback lags by tens
+    // of milliseconds, so at speed it trailed the encoder by 10-30 deg, and the output hopped between the two every
+    // loop as the gap crossed maxFineCoarseDiscrepancyDeg. The turret loop read those hops as 1000 deg/s of motion
+    // and shook violently. The encoder is digital, immediate and 0.02 deg fine, so it carries all the motion; the
+    // Axon only trims the absolute reference, and only while the turret is nearly still.
+    public static double correctionStillDegPerLoop = 0.15;  // learn only while the encoder moves less than this per loop
+    public static double correctionAlpha = 0.01;            // fraction of the remaining gap taken per loop
+
+    private double correctionDeg = 0;
+    private double lastCoarseDeg = Double.NaN;
+
     private final ThroughBoreTurretAngleSource coarse;
     private final AxonTurretAngleSource fine;
     private boolean restoreChecked = false;
+    private boolean homeCheckFailed = false;
 
     public FusedTurretAngleSource(HardwareMap hardwareMap, String encoderMotorName, String axonSignalName) {
         coarse = new ThroughBoreTurretAngleSource(hardwareMap, encoderMotorName);
@@ -50,8 +63,11 @@ public class FusedTurretAngleSource implements TurretAngleSource {
         coarse.update();
         fine.update();
         // A home read back from the file (app restart) is checked once against the Axon, which is absolute within a
-        // half-turn: if the two disagree (encoder count was reset, turret forced by hand with the hub off, ...) drop
-        // the saved home and fall through to the absolute start below.
+        // half-turn. If the two disagree the saved home is KEPT and a warning is raised (isHomeCheckFailed): the file
+        // is only used when the hub has not been power cycled, so the encoder count behind it is still valid, while
+        // the Axon cannot tell which half-turn the turret is in. (Until Nov 28 a failed check fell back to the Axon
+        // absolute start. After an install with the turret parked near -120 deg that picked the wrong half, and the
+        // turret then ran 180 deg off and over-rotated its cord.)
         if (!restoreChecked && coarse.isRestoredFromFile()) {
             double f = fine.getFineTurretDeg();
             if (!Double.isNaN(f)) {
@@ -59,7 +75,7 @@ public class FusedTurretAngleSource implements TurretAngleSource {
                 double sector = 360.0 / AxonTurretAngleSource.gearRatio;
                 double diff = coarse.getAngleDeg() - f;
                 diff -= sector * Math.round(diff / sector);
-                if (Math.abs(diff) > maxFineCoarseDiscrepancyDeg) coarse.clearHome();
+                if (Math.abs(diff) > maxFineCoarseDiscrepancyDeg) homeCheckFailed = true;
             }
         }
         // Mode A (no manual home): once servoDegAtZero is calibrated, the Axon absolute-starts on its own (homed()),
@@ -74,6 +90,21 @@ public class FusedTurretAngleSource implements TurretAngleSource {
         if (coarse.isHomed() && Double.isNaN(AxonTurretAngleSource.servoDegAtZero)) {
             fine.calibrateFineZero(coarse.getAngleDeg());
         }
+        // Learn the encoder -> Axon correction, only while nearly still and only when the two roughly agree.
+        if (coarse.isHomed()) {
+            double c = coarse.getAngleDeg();
+            double f = fine.getFineTurretDeg();
+            boolean still = !Double.isNaN(lastCoarseDeg) && Math.abs(c - lastCoarseDeg) < correctionStillDegPerLoop;
+            lastCoarseDeg = c;
+            if (still && !Double.isNaN(f)) {
+                double sector = 360.0 / AxonTurretAngleSource.gearRatio;
+                double gap = f + sector * Math.round((c - f) / sector) - c;   // Axon (snapped to this sector) minus encoder
+                if (Math.abs(gap) <= maxFineCoarseDiscrepancyDeg) correctionDeg += correctionAlpha * (gap - correctionDeg);
+            }
+        } else {
+            lastCoarseDeg = Double.NaN;
+            correctionDeg = 0;
+        }
     }
 
     @Override
@@ -81,27 +112,25 @@ public class FusedTurretAngleSource implements TurretAngleSource {
 
     @Override
     public double getAngleDeg() {
-        double c = coarse.getAngleDeg();
-        double f = fine.getFineTurretDeg();                        // turret deg, correct modulo one sector
-        double result;
-        if (Double.isNaN(f)) {
-            result = c;                                            // no Axon / servoDegAtZero: coarse only
-        } else {
-            double sector = 360.0 / AxonTurretAngleSource.gearRatio;  // one servo turn in turret deg (180 at 2:1)
-            double fused = f + sector * Math.round((c - f) / sector); // snap fine into the sector the coarse points to
-            result = Math.abs(fused - c) > maxFineCoarseDiscrepancyDeg ? c : fused;   // drop fine if untrustworthy
-        }
-        return result + zeroOffsetDeg;
+        return coarse.getAngleDeg() + correctionDeg + zeroOffsetDeg;   // encoder carries the motion; see correctionDeg
     }
 
     @Override
     public void setHome(double turretDeg) {
+        homeCheckFailed = false;
+        correctionDeg = 0;
         coarse.setHome(turretDeg);
         fine.calibrateFineZero(turretDeg);   // anchor the Axon fine angle to this home automatically (needs warm-up)
     }
 
     @Override
     public void clearHome() { coarse.clearHome(); }
+
+    /** The saved home disagreed with the Axon at start-up. Check the turret; Turret Home Reset clears the home. */
+    public boolean isHomeCheckFailed() { return homeCheckFailed; }
+
+    @Override
+    public boolean isHomeDoubtful() { return homeCheckFailed; }
 
     // --- Parts, for calibration / telemetry ---
     public ThroughBoreTurretAngleSource getCoarse() { return coarse; }

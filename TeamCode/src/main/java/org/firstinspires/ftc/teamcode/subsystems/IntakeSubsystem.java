@@ -8,6 +8,7 @@ import com.cdarobotics.cdalib.subsystems.Subsystem;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.util.LoopProfiler;
@@ -24,7 +25,7 @@ public class IntakeSubsystem extends Subsystem {
     // A goBILDA Speed servo ("wedgeServo", Control Hub servo port 5) swings a bar down to push Pollen out of the
     // Flower so the intake can pick them up. Optional: if the servo is not in the configuration, Flower pickup does
     // nothing and the rest of the intake works as before. Higher position = further down; the up hard stop is near 0.30.
-    public static final double POSITION_SERVO_WEDGE_UP = 0.15;   // measured Nov 14 with WedgeServoTest
+    public static final double POSITION_SERVO_WEDGE_UP = 0.03;   // measured Nov 28 with Flower Bar Servo Test (was 0.15, which left the bar down)
     public static final double POSITION_SERVO_WEDGE_DOWN = 0.5;   // measured Nov 14
     public static int wedgeMoveMs = 400;    // down -> up travel; extender stays in this long after a raise
     public static double flowerIntakePower = 1.0;    // intake power while the bar is down (0.75 felt slow, Nov 14)
@@ -94,6 +95,13 @@ public class IntakeSubsystem extends Subsystem {
     private double retractCorrL = 0;
     private double retractCorrR = 0;
 
+    // Extender servo restart. When an extender servo cannot reach its position it shuts itself off and stays off
+    // until its signal has been removed and brought back (restarting the OpMode does exactly that). restartExtender()
+    // does the same from inside the OpMode: signal off for extenderRestartOffSec, then on again at the current target.
+    public static double extenderRestartOffSec = 0.5;
+    private boolean extenderRestarting = false;
+    private final ElapsedTime extenderRestartTimer = new ElapsedTime();
+
     private final ServoDevice wedgeServo;            // null if not configured
     private boolean wedgeDown = false;         // bar commanded down
     private boolean flowerRaisedOnce = false;      // a raise has happened (so the stop-delay tail can run)
@@ -108,6 +116,26 @@ public class IntakeSubsystem extends Subsystem {
         rightFeedback = hardwareMap.tryGet(AnalogInput.class, "intakeRightServoSignal");
         
         this.telemetry = telemetry;
+    }
+
+    /** Switch both extender servos' signal off, then back on after extenderRestartOffSec. Ignored while one is running. */
+    public void restartExtender() {
+        if (extenderRestarting) return;
+        extenderRestarting = true;
+        extenderRestartTimer.reset();
+        setExtenderPwm(false);
+    }
+
+    public boolean isExtenderRestarting() { return extenderRestarting; }
+
+    private void setExtenderPwm(boolean on) {
+        for (ServoDevice device : new ServoDevice[] {leftExtenderServo, rightExtenderServo}) {
+            Servo servo = device.getServo();
+            if (servo instanceof PwmControl) {
+                if (on) ((PwmControl) servo).setPwmEnable();
+                else ((PwmControl) servo).setPwmDisable();
+            }
+        }
     }
 
     public boolean isWedgeConfigured() { return wedgeServo != null; }
@@ -303,8 +331,19 @@ public class IntakeSubsystem extends Subsystem {
         rightExtenderServo.setPosition(currentRightPos);
 
         intakeMotor.update();
-        leftExtenderServo.update();
-        rightExtenderServo.update();
+        if (extenderRestarting) {
+            // Signal is off: send nothing (a position command would switch it straight back on). When the off time is
+            // up, switch it on and send the current target directly, since the ServoDevice only sends on a change.
+            if (extenderRestartTimer.seconds() >= extenderRestartOffSec) {
+                setExtenderPwm(true);
+                leftExtenderServo.getServo().setPosition(currentLeftPos);
+                rightExtenderServo.getServo().setPosition(currentRightPos);
+                extenderRestarting = false;
+            }
+        } else {
+            leftExtenderServo.update();
+            rightExtenderServo.update();
+        }
         wedgeServo.update();
         LoopProfiler.mark("intake");
     }

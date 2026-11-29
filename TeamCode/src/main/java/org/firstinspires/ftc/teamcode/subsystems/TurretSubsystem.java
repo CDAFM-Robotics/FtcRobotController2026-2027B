@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
+import org.firstinspires.ftc.teamcode.controllers.TurretController;
 import org.firstinspires.ftc.teamcode.devices.TurretAngleSource;
 
 /**
@@ -30,18 +31,34 @@ import org.firstinspires.ftc.teamcode.devices.TurretAngleSource;
  * (AxonTurretAngleSource.servoDegAtZero, with the turret in startWindowCenterDeg +/- 90) or a home carried over from
  * Autonomous. {@link #setHomeHere} calls the current spot home, for calibration.
  *
- * Once homed: power = kP * error + kS (outside the tolerance), capped at maxPower; the servo is never driven further
- * past a travel limit. Every Panels value below is live.
+ * Once homed: a two-stage PID ({@link TurretController}) drives the servo - the PRIMARY gains while the error is
+ * large, the SECONDARY gains inside secondarySwitchDeg - capped at maxPower; the servo is never driven further past
+ * a travel limit. There is no kS term (it made the turret shake). Every Panels value below is live.
  */
 @Configurable
 public class TurretSubsystem extends Subsystem {
 
-    // Closed loop
-    public static double kP = 0.02;              // power per degree of error
-    public static double kS = 0.06;              // minimum power that actually moves the turret
+    // Closed loop: two-stage PID on the PREDICTED error (see TurretController). Power per degree (kP), per
+    // degree-second (kI), per degree/second (kD). PRIMARY = predicted error larger than secondarySwitchDeg: get there
+    // fast. SECONDARY = inside it: finish precisely. No kS: the capped integral pushes through the servo's dead zone.
+    // Values from Turret PID Tuner, Nov 28 2026.
+    public static double primaryKP = 0.006;
+    public static double primaryKI = 0.5;
+    public static double primaryKD = 0.0;
+    public static double secondaryKP = 0.006;
+    public static double secondaryKI = 0.5;
+    public static double secondaryKD = 0.0;
+    public static double secondarySwitchDeg = 15;  // secondary gains below this predicted error, primary again above 1.5x
+    public static double integralMaxPower = 0.20;  // cap on the integral's share of the power
+    public static double integralFloorPower = 0.085; // integral builds fast up to this (just under the servo's dead zone) ...
+    public static double integralSlowRate = 0.15;    // ... then at this many power units per second until the turret moves
+    public static double derivativeFilter = 0.3;  // 0 = none, toward 1 = heavier smoothing of the measured rates
+    public static double leadSec = 0.10;           // look-ahead: the servo's reaction delay
+    public static double coastBandDeg = 0.5;       // predicted error inside this: power off, roll in
+    public static double settleRateDegPerSec = 15; // on target only once slower than this
     public static double maxPower = 0.8;
-    public static double toleranceDeg = 1.0;     // inside this the servo holds idleHoldPower and isOnTarget() is true
-    public static double idleHoldPower = 0.001;  // tiny power held when on target; well under kS so it never moves the turret
+    public static double toleranceDeg = 0.75;    // inside this (and slow) the servo holds idleHoldPower and isOnTarget() is true
+    public static double idleHoldPower = 0.001;  // tiny power held when on target; far too small to move the turret
     public static double unwindingDeg = 90;      // error above this is reported as UNWINDING
     public static double aimHysteresisDeg = 10;  // how far past the seam the target goes before the turret unwinds
 
@@ -69,6 +86,54 @@ public class TurretSubsystem extends Subsystem {
     private double targetDeg = 0;
     private double manualPower = 0;
     private double power = 0;
+
+    private final TurretController controller = new TurretController(0);
+    private long lastLoopNs = 0;
+    private boolean settled = false;   // inside toleranceDeg; released again past 1.5 x toleranceDeg
+
+    // Shake guard: if the closed loop reverses hard (past shakePower each way) shakeReversals times within
+    // shakeWindowSec, something is wrong (bad gains, bad sensor). Cut the power for shakeCooldownSec instead of
+    // shaking the launcher and its cord.
+    public static double shakePower = 0.25;
+    public static int shakeReversals = 4;
+    public static double shakeWindowSec = 0.6;
+    public static double shakeCooldownSec = 1.0;
+    private final long[] reversalNs = new long[8];
+    private int reversalCount = 0;
+    private int lastHardSign = 0;
+    private long shakeUntilNs = 0;
+    private int shakeTrips = 0;
+
+    /** Times the shake guard has cut the power since the OpMode started. */
+    public int getShakeTrips() { return shakeTrips; }
+    public boolean isShakeGuardActive() { return System.nanoTime() < shakeUntilNs; }
+
+    /** Returns the power to use: p, or 0 while the guard is holding the loop off. */
+    private double shakeGuard(double p) {
+        long now = System.nanoTime();
+        if (now < shakeUntilNs) return 0;
+        int sign = p > shakePower ? 1 : (p < -shakePower ? -1 : 0);
+        if (sign != 0) {
+            if (lastHardSign != 0 && sign != lastHardSign) {
+                reversalNs[reversalCount % reversalNs.length] = now;
+                reversalCount++;
+                int recent = 0;
+                for (int i = 0; i < Math.min(reversalCount, reversalNs.length); i++) {
+                    if ((now - reversalNs[i]) / 1e9 <= shakeWindowSec) recent++;
+                }
+                if (recent >= shakeReversals) {
+                    shakeUntilNs = now + (long) (shakeCooldownSec * 1e9);
+                    shakeTrips++;
+                    reversalCount = 0;
+                    lastHardSign = 0;
+                    controller.reset();
+                    return 0;
+                }
+            }
+            lastHardSign = sign;
+        }
+        return p;
+    }
 
     /**
      * @param servoName the Axon (configured as a Continuous Rotation Servo)
@@ -128,6 +193,8 @@ public class TurretSubsystem extends Subsystem {
     public double getTargetDeg() { return targetDeg; }
     public double getErrorDeg() { return targetDeg - getAngleDeg(); }
     public double getPower() { return power; }
+    /** True while the secondary (precise) PID gains are in use. */
+    public boolean isSecondaryStage() { return controller.isSecondary(); }
 
     /** Homed, holding a target, and within toleranceDeg of it. */
     public boolean isOnTarget() {
@@ -164,18 +231,34 @@ public class TurretSubsystem extends Subsystem {
         double p = 0;
         switch (state) {
             case READY: {
+                long now = System.nanoTime();
+                double dt = lastLoopNs == 0 ? 0 : (now - lastLoopNs) / 1e9;
+                lastLoopNs = now;
                 double e = getErrorDeg();
-                if (Math.abs(e) > toleranceDeg) {
-                    p = clamp(kP * e + Math.signum(e) * kS, -maxPower, maxPower);
-                } else {
+                // Settle with hysteresis so the output does not chatter on the edge of the tolerance; only once slow,
+                // so a turret passing through the target at speed is not let go.
+                if (settled) { if (Math.abs(e) > 1.5 * toleranceDeg) settled = false; }
+                else if (Math.abs(e) <= toleranceDeg && Math.abs(controller.getRate()) < settleRateDegPerSec) settled = true;
+                controller.setGains(primaryKP, primaryKI, primaryKD, secondaryKP, secondaryKI, secondaryKD,
+                        secondarySwitchDeg, integralMaxPower, derivativeFilter);
+                controller.setPrediction(leadSec, coastBandDeg);
+                controller.setIntegralShape(integralFloorPower, integralSlowRate);
+                controller.setTarget(targetDeg);
+                double out = controller.update(angle.getAngleDeg(), dt);   // always run: keeps the rate estimates fresh
+                if (settled) {
+                    controller.clearIntegral();
                     p = idleHoldPower;   // tiny holding power while settled keeps the Axon feedback fresh (bot 2 2025-26)
+                } else {
+                    p = shakeGuard(clamp(out, -maxPower, maxPower));
                 }
                 break;
             }
             case MANUAL:
                 p = manualPower;
+                controller.reset(); lastLoopNs = 0; settled = false;
                 break;
             default:   // NOT_HOMED
+                controller.reset(); lastLoopNs = 0; settled = false;
                 break;
         }
 
@@ -206,5 +289,7 @@ public class TurretSubsystem extends Subsystem {
         else where = String.format("%.1f deg -> %.1f%s", angle.getAngleDeg(), targetDeg,
                 isOnTarget() ? " ON TARGET" : (isUnwinding() ? " UNWINDING" : ""));
         telemetry.addData("Turret", "%s  [%s]", where, state);
+        if (angle.isHomeDoubtful()) telemetry.addLine("TURRET HOME CHECK FAILED: is it half a turn off? Run Turret Home Reset (utility OpModes)");
+        if (shakeTrips > 0) telemetry.addData("Turret shake guard", "%d trip(s)%s", shakeTrips, isShakeGuardActive() ? "  HOLDING OFF" : "");
     }
 }
