@@ -28,10 +28,11 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up
- *   right trigger   shoot: the gate opens only while the flywheel is at its target speed
+ *   right trigger   shoot: the gate opens once the flywheel reaches its target speed and stays open until released
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
- * The transfer runs whenever the gate is open or the intake is running.
+ * The transfer runs at full power whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at the same
+ * power while only the intake is running.
  */
 @Configurable
 @TeleOp(name = "Whole Bot Test", group = "Testing")
@@ -39,6 +40,8 @@ public class WholeBotTest extends ModularOpMode {
 
     public static double intakeMotorSpeed = 1.0;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
+    public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
+    public static double launchTransferPower = 1.0;   // transfer belt power while the flywheel is spinning up or shooting
 
     private LocalizerSubsystem localizerSubsystem;
     private ShooterSubsystem shooterSubsystem;
@@ -75,10 +78,16 @@ public class WholeBotTest extends ModularOpMode {
 
         transferSubsystem = new TransferSubsystem(hardwareMap, "transferMotor", "pollenGateServo");
         transferSubsystem.setBindings(bindingManager,
-                () -> gateOpen() || intakeRunning(),   // belt motor
+                // Belt motor: while the intake runs, and for the whole time the flywheel is asked to spin (gp2 RB or
+                // RT) - so it is already feeding balls up to the closed gate during spin-up, and keeps running once
+                // the gate opens.
+                () -> shooterSubsystem.isSpinning() || intakeRunning(),
                 this::gateOpen);                       // Pollen gate
         // The belt runs only on the rule above: no automatic nudge when a sensor sees a ball.
         transferSubsystem.setFeedHold(() -> true);
+        // Belt power: full while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
+        // The launcher wins when both are happening.
+        transferSubsystem.setFeedPower(() -> shooterSubsystem.isSpinning() ? launchTransferPower : intakeTransferPower);
         registerSubsystem(transferSubsystem);
 
         mecanumDriveTrainSubsystem = new MecanumDriveTrainSubsystem(
@@ -133,9 +142,29 @@ public class WholeBotTest extends ModularOpMode {
         return gamepad2.right_trigger > triggerThreshold;
     }
 
-    /** The gate is open only while shooting with the flywheel at its target speed. */
+    // Gate latch. The gate opens the first time the flywheel reaches its target speed while gp2 RT is held, and then
+    // STAYS open until RT is released. (Until Nov 29 it followed "at speed" every loop: each ball slows the wheel for
+    // a moment, so the gate shut after every shot and looked like it was closing at random.)
+    // gateRecloseDropTicks > 0 brings back a safety re-close: the gate shuts again if the wheel falls that many
+    // ticks/s below its target, and re-opens when it is back at speed. 0 = never re-close while RT is held.
+    public static double gateRecloseDropTicks = 0;
+    private boolean gateLatched = false;
+
+    /** Run once per loop, before the subsystems update. */
+    private void updateGateLatch() {
+        if (!shooting()) {
+            gateLatched = false;
+        } else if (shooterSubsystem.isAtSpeed()) {
+            gateLatched = true;
+        } else if (gateRecloseDropTicks > 0
+                && shooterSubsystem.getCurrentVelocity() < shooterSubsystem.getTargetVelocity() - gateRecloseDropTicks) {
+            gateLatched = false;
+        }
+    }
+
+    /** The gate opens once the flywheel has reached its target speed, and stays open while gp2 RT is held. */
     private boolean gateOpen() {
-        return shooting() && shooterSubsystem.isAtSpeed();
+        return gateLatched;
     }
 
     @Override
@@ -148,6 +177,7 @@ public class WholeBotTest extends ModularOpMode {
     @Override
     public void loop() {
         LoopProfiler.begin();
+        updateGateLatch();
 
         // gp1 Circle / B: toggle Flower pickup on each press.
         boolean circleNow = gamepad1.b;

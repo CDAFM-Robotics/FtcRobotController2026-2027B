@@ -47,7 +47,6 @@ public class FusedTurretAngleSource implements TurretAngleSource {
 
     private final ThroughBoreTurretAngleSource coarse;
     private final AxonTurretAngleSource fine;
-    private boolean restoreChecked = false;
     private boolean homeCheckFailed = false;
 
     public FusedTurretAngleSource(HardwareMap hardwareMap, String encoderMotorName, String axonSignalName) {
@@ -62,28 +61,27 @@ public class FusedTurretAngleSource implements TurretAngleSource {
     public void update() {
         coarse.update();
         fine.update();
-        // A home read back from the file (app restart) is checked once against the Axon, which is absolute within a
-        // half-turn. If the two disagree the saved home is KEPT and a warning is raised (isHomeCheckFailed): the file
-        // is only used when the hub has not been power cycled, so the encoder count behind it is still valid, while
-        // the Axon cannot tell which half-turn the turret is in. (Until Nov 28 a failed check fell back to the Axon
-        // absolute start. After an install with the turret parked near -120 deg that picked the wrong half, and the
-        // turret then ran 180 deg off and over-rotated its cord.)
-        if (!restoreChecked && coarse.isRestoredFromFile()) {
-            double f = fine.getFineTurretDeg();
-            if (!Double.isNaN(f)) {
-                restoreChecked = true;
-                double sector = 360.0 / AxonTurretAngleSource.gearRatio;
-                double diff = coarse.getAngleDeg() - f;
-                diff -= sector * Math.round(diff / sector);
-                if (Math.abs(diff) > maxFineCoarseDiscrepancyDeg) homeCheckFailed = true;
+        // Start-up home (no home carried over inside this app session). The Axon gives the exact angle but cannot
+        // tell which half-turn the turret is in:
+        //  - after an app restart (every code install) the encoder source offers the angle it last saved, and the
+        //    half nearest to that is taken, so the turret can be parked anywhere;
+        //  - with no saved angle (power cycle, first run, after Turret Home Reset) the Axon absolute start is used,
+        //    which assumes the turret is within startWindowCenterDeg +/- 90.
+        // A later setHome() (gp X) still overrides this with a precise home.
+        if (!coarse.isHomed()) {
+            double hint = coarse.getSavedAngleHint();
+            double f = fine.getFineTurretDeg();   // NaN until the Axon has warmed up
+            if (!Double.isNaN(hint)) {
+                if (!Double.isNaN(f)) {
+                    double sector = 360.0 / AxonTurretAngleSource.gearRatio;
+                    double snapped = f + sector * Math.round((hint - f) / sector);
+                    coarse.setHome(snapped);
+                    // Far from the saved angle = the turret was turned while the app was down; the half may be wrong.
+                    homeCheckFailed = Math.abs(snapped - hint) > maxFineCoarseDiscrepancyDeg;
+                }
+            } else if (fine.isHomed()) {
+                coarse.setHome(fine.getAngleDeg());
             }
-        }
-        // Mode A (no manual home): once servoDegAtZero is calibrated, the Axon absolute-starts on its own (homed()),
-        // giving the turret angle directly - provided the turret powered up within startWindowCenterDeg +/- 90 (the
-        // Axon repeats every 180 deg of turret at 2:1). Seed the relative coarse encoder from it, once, so the turret
-        // is ready with no X press. A later setHome() (gp X) still overrides this with a precise home.
-        if (!coarse.isHomed() && fine.isHomed()) {
-            coarse.setHome(fine.getAngleDeg());
         }
         // Mode B (manual home): servoDegAtZero not calibrated - the Axon can't absolute-start, so you press X to home
         // the coarse encoder, and this anchors the fine zero to it.
@@ -126,7 +124,10 @@ public class FusedTurretAngleSource implements TurretAngleSource {
     @Override
     public void clearHome() { coarse.clearHome(); }
 
-    /** The saved home disagreed with the Axon at start-up. Check the turret; Turret Home Reset clears the home. */
+    @Override
+    public void persist() { coarse.persist(); }
+
+    /** At start-up the Axon reading was far from the saved angle: the turret was turned while the app was down. */
     public boolean isHomeCheckFailed() { return homeCheckFailed; }
 
     @Override

@@ -20,10 +20,12 @@ import java.util.function.BooleanSupplier;
  *  - Turret: points Pollen at our CELL. That needs the turret homed and the field pose known (alliance picked and
  *    a position reset done); until then it holds mechanical zero. In the centre two tile rows, where neither CELL
  *    can be reached (AutoAimSubsystem.isInNoAimZone), it stops and holds the angle it had on entering.
- *  - Flywheel: spins at the speed for the current distance to the CELL while the spin-up binding is on, otherwise
- *    stops. The speed comes from the distance -> velocity table in AutoAimSubsystem (dist1..5 / pollenVel1..5).
- *    TODO: that table is NOT tuned for bot 1.5 yet (the numbers are bot 1.0's, measured Nov 18 2026). Tune it.
+ *  - Flywheel: spins while the spin-up binding is on, otherwise stops. The speed comes from the 2D shot map in
+ *    AutoAimSubsystem (SHOT_MAP_POINTS: velocity by the launcher's position relative to the CELL).
+ *    TODO: that map is EMPTY - not measured on bot 1.5 yet. Until it has entries the old distance table is used
+ *    (dist1..5 / pollenVel1..5, bot 1.0's numbers from Nov 18 2026). Fill the map with Shooter Velocity Tuner.
  *    Without a known pose the flywheel uses LauncherSubsystem's fixed default speed.
+ *    {@link #setManualVelocity} replaces all of that with a fixed speed, for tuning.
  *
  * Register this AFTER the LocalizerSubsystem that supplies the pose, so the aim uses this loop's pose.
  */
@@ -40,6 +42,7 @@ public class ShooterSubsystem extends Subsystem {
 
     private BooleanSupplier spinUp = () -> false;
     private boolean wasInNoAimZone = false;
+    private double manualVelocity = Double.NaN;   // NaN = use the map / table
 
     /**
      * @param pose                   field pose + alliance (the LocalizerSubsystem in TeleOp)
@@ -54,7 +57,7 @@ public class ShooterSubsystem extends Subsystem {
         autoAim = new AutoAimSubsystem(pose);
         turret = new TurretSubsystem(hardwareMap, turretServoName,
                 new FusedTurretAngleSource(hardwareMap, turretEncoderMotorName, turretAxonSignalName));
-        launcher.setVelocitySource(autoAim::getPollenBaseVelocity);
+        launcher.setVelocitySource(() -> Double.isNaN(manualVelocity) ? autoAim.getPollenBaseVelocity() : manualVelocity);
     }
 
     /** @param spinUp while true the flywheel runs at the table speed; while false it stops. */
@@ -62,6 +65,9 @@ public class ShooterSubsystem extends Subsystem {
         this.spinUp = spinUp;
         launcher.setBindings(bindingManager, spinUp);
     }
+
+    /** Run the flywheel at exactly this speed (ticks/s) instead of the map's; NaN goes back to the map. For tuning. */
+    public void setManualVelocity(double ticksPerSec) { manualVelocity = ticksPerSec; }
 
     // ---- Status ----
 
@@ -83,6 +89,11 @@ public class ShooterSubsystem extends Subsystem {
     public boolean isTurretOnTarget() { return isAiming() && turret.isOnTarget(); }
 
     public double getTargetVelocity() { return launcher.getPollenTargetVelocity(); }
+
+    /** What the map / table asks for at the current position, ignoring any manual velocity; NaN without a pose. */
+    public double getMapVelocity() { return autoAim.getPollenBaseVelocity(); }
+    /** The aim maths, for OpModes that record shots (position relative to the CELL, target CELL, distance). */
+    public AutoAimSubsystem getAutoAim() { return autoAim; }
     public double getCurrentVelocity() { return launcher.getPollenCurrentVelocity(); }
 
     // ---- Loop ----

@@ -32,6 +32,9 @@ public interface TurretAngleSource {
     /** True when the source has a reason to doubt its own home (default: never). Shown on the Driver Station. */
     default boolean isHomeDoubtful() { return false; }
 
+    /** Save whatever the source needs to find its angle again after an app restart (default: nothing). */
+    default void persist() { }
+
     /** Forget the home. */
     void clearHome();
 }

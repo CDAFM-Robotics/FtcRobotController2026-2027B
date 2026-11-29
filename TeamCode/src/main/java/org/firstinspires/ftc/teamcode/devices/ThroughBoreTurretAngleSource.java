@@ -40,16 +40,24 @@ public class ThroughBoreTurretAngleSource implements TurretAngleSource {
     private static double  storedHomeCounts = 0;
     private static double  storedHomeTurretDeg = 0;
 
-    // Home saved to a file so it survives a Robot Controller app restart (every code install restarts the app and
-    // wipes the statics above). The hub keeps the encoder count as long as it stays powered, so the saved home stays
-    // valid until the next power cycle; the file records the Android boot id and is ignored after a reboot. Without
-    // this, a restart with the turret more than 90 deg from zero made the Axon absolute start pick the wrong
-    // half-turn: the angle was 180 deg off and the travel limits no longer protected the cord (Nov 27).
-    private static final String HOME_FILE = "/sdcard/FIRST/turret_home.txt";
+    // Last known turret ANGLE, saved to a file so a Robot Controller app restart (every code install) does not lose
+    // which half-turn the turret is in. The statics above are wiped by a restart, and so is the encoder count: the
+    // hub starts counting from 0 again (seen Nov 29: a home saved as "count -294 = 0.4 deg" came back wrong after
+    // every install, so the first version of this file, which saved the count, could not work). The angle itself is
+    // still true after a restart as long as the turret has not been turned in between, so that is what is saved:
+    // on every home, once a second while it changes, and when the OpMode stops. It is offered back as a HINT
+    // (getSavedAngleHint): FusedTurretAngleSource takes the Axon's reading, which is exact but repeats every half
+    // turn, and picks the half nearest the hint. The file records the Android boot id and is ignored after a power
+    // cycle, when the turret may have been moved by hand; then the turret must start within 90 deg of zero.
+    private static final String HOME_FILE = "/sdcard/FIRST/turret_angle.txt";
     private static final String BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id";
 
     private final DcMotorEx encoder;
-    private boolean restoredFromFile = false;
+    private double savedAngleHint = Double.NaN;   // from the file, this OpMode's start-up only
+    private double lastSavedAngle = Double.NaN;
+    private long lastSaveNs = 0;
+    public static double saveMinChangeDeg = 1.0;   // re-save when the angle has moved this much ...
+    public static double saveMinPeriodSec = 1.0;   // ... but at most this often
 
     private int currentCounts = 0;
     private boolean homed = false;
@@ -85,13 +93,31 @@ public class ThroughBoreTurretAngleSource implements TurretAngleSource {
                 homed = true;
                 carriedOver = true;
             } else {
-                restoreHomeFromFile();
+                readSavedAngle();
+            }
+        }
+        // Keep the saved angle fresh (cheap: only when it changed, at most once per saveMinPeriodSec).
+        if (homed) {
+            double a = getAngleDeg();
+            long now = System.nanoTime();
+            if ((Double.isNaN(lastSavedAngle) || Math.abs(a - lastSavedAngle) >= saveMinChangeDeg)
+                    && (now - lastSaveNs) / 1e9 >= saveMinPeriodSec) {
+                saveAngle(a);
             }
         }
     }
 
-    /** True when this OpMode's home was read back from the file (app restarted, hub still powered). */
-    public boolean isRestoredFromFile() { return restoredFromFile; }
+    /**
+     * The turret angle saved before the last app restart, or NaN if there is none (first run, power cycle, home
+     * cleared). Valid to within however far the turret was turned while the app was down; use it only to choose the
+     * half-turn.
+     */
+    public double getSavedAngleHint() { return savedAngleHint; }
+
+    /** Write the current angle to the file now (call when the OpMode stops). */
+    public void persist() {
+        if (homed) saveAngle(getAngleDeg());
+    }
 
     private static String readBootId() {
         try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(BOOT_ID_FILE))) {
@@ -102,31 +128,26 @@ public class ThroughBoreTurretAngleSource implements TurretAngleSource {
         }
     }
 
-    private void restoreHomeFromFile() {
+    private void readSavedAngle() {
         String bootId = readBootId();
         if (bootId.isEmpty()) return;
         try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(HOME_FILE))) {
             String savedBootId = br.readLine();
-            String countsLine = br.readLine();
-            String degLine = br.readLine();
-            if (savedBootId == null || countsLine == null || degLine == null) return;
-            if (!bootId.equals(savedBootId.trim())) return;   // hub was power cycled: the count restarted from 0
-            homeCounts = Double.parseDouble(countsLine.trim());
-            homeTurretDeg = Double.parseDouble(degLine.trim());
-            homed = true;
-            carriedOver = true;
-            restoredFromFile = true;
-            storedHomed = true;
-            storedHomeCounts = homeCounts;
-            storedHomeTurretDeg = homeTurretDeg;
+            String angleLine = br.readLine();
+            if (savedBootId == null || angleLine == null) return;
+            if (!bootId.equals(savedBootId.trim())) return;   // power cycled since: the turret may have been moved
+            double angle = Double.parseDouble(angleLine.trim());
+            if (Math.abs(angle) <= 400) savedAngleHint = angle;   // anything larger is not a turret angle
         } catch (java.io.IOException | NumberFormatException ignored) { }
     }
 
-    private void saveHomeToFile() {
+    private void saveAngle(double angleDeg) {
+        lastSavedAngle = angleDeg;
+        lastSaveNs = System.nanoTime();
         String bootId = readBootId();
         if (bootId.isEmpty()) return;
         try (java.io.FileWriter fw = new java.io.FileWriter(HOME_FILE)) {
-            fw.write(bootId + "\n" + homeCounts + "\n" + homeTurretDeg + "\n");
+            fw.write(bootId + "\n" + angleDeg + "\n");
         } catch (java.io.IOException ignored) { }
     }
 
@@ -148,8 +169,7 @@ public class ThroughBoreTurretAngleSource implements TurretAngleSource {
         storedHomed = true;
         storedHomeCounts = homeCounts;
         storedHomeTurretDeg = homeTurretDeg;
-        restoredFromFile = false;
-        saveHomeToFile();
+        saveAngle(turretDeg);
     }
 
     @Override
@@ -157,7 +177,8 @@ public class ThroughBoreTurretAngleSource implements TurretAngleSource {
         homed = false;
         carriedOver = false;
         storedHomed = false;
-        restoredFromFile = false;
+        savedAngleHint = Double.NaN;
+        lastSavedAngle = Double.NaN;
         new java.io.File(HOME_FILE).delete();
     }
 }

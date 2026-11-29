@@ -75,6 +75,15 @@ public class TransferSubsystem extends Subsystem {
     private BooleanSupplier feedHold = () -> false;
     private boolean lastHold = false;
 
+    // Optional: belt power while the transferMotor binding is on. Without it the Panels value transferMotorPower is
+    // used. Lets an OpMode run the belt slower for intaking than for launching.
+    private DoubleSupplier feedPower = null;
+
+    /** @param feedPower belt power (0..1) used while the transferMotor binding is on; null = transferMotorPower. */
+    public void setFeedPower(DoubleSupplier feedPower) {
+        this.feedPower = feedPower;
+    }
+
     public void setFeedHold(BooleanSupplier feedHold) {
         this.feedHold = feedHold;
     }
@@ -281,7 +290,8 @@ public class TransferSubsystem extends Subsystem {
 
         boolean reverse = reversing;
 
-        double motorCmd = manualRun ? transferMotorPower : (reverse ? -reverseNudgePower : (elementDetected ? autoNudgePower : 0));
+        double runPower = feedPower != null ? feedPower.getAsDouble() : transferMotorPower;
+        double motorCmd = manualRun ? runPower : (reverse ? -reverseNudgePower : (elementDetected ? autoNudgePower : 0));
 
         transferMotor.setPower(motorCmd);
 

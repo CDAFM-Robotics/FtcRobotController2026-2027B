@@ -5,6 +5,7 @@ import com.cdarobotics.cdalib.subsystems.Subsystem;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
+import org.firstinspires.ftc.teamcode.util.ShotVelocityMap;
 
 /**
  * Picks our alliance's up-facing HIVE CELL and sets launcher velocity from the distance to it. The bot 1.0 aim (robot
@@ -56,6 +57,19 @@ public class AutoAimSubsystem extends Subsystem {
     public static double noAimZoneMinY = 47.17;
     public static double noAimZoneMaxY = 94.33;
 
+    // 2D shot map: flywheel velocity by where the launcher is relative to the CELL. Each row is one measured shot:
+    //   { dx, dy, velocity }
+    //   dx (in) = how far the launcher is from the CELL toward OUR alliance wall (negative = toward the field centre),
+    //   dy (in) = how far the launcher is straight out in front of the CELL opening,
+    //   velocity = flywheel target in ticks/s that scored from there.
+    // Defined that way the same rows serve both alliances and both CELLS (see getShotDx / getShotDy).
+    // Rows come from the "Shooter Velocity Tuner" OpMode, which appends them to /sdcard/FIRST/shot_map.csv.
+    // TODO: the map is EMPTY - not measured on bot 1.5 yet. While it is empty the old distance table below is used.
+    public static final double[][] SHOT_MAP_POINTS = {
+    };
+    private static final ShotVelocityMap shotMap = new ShotVelocityMap(SHOT_MAP_POINTS);
+
+    // Fallback while SHOT_MAP_POINTS is empty:
     // Distance (in) -> velocity (ticks/s) table, 5 points, flat past the ends. Edit live in Panels.
     // TODO: NOT tuned for bot 1.5 yet. These numbers were measured Nov 18 2026 on bot 1.0 (Red audience CELL; same
     // speed straight or angled). Re-measure on bot 1.5 and replace them.
@@ -136,9 +150,41 @@ public class AutoAimSubsystem extends Subsystem {
         return false;
     }
 
-    /** Base Pollen velocity from the table; NaN when the pose is not known (the launcher then uses its default). */
+    /**
+     * Launcher position relative to the CELL, toward our own alliance wall (in). Red's wall is x = 0, so for Red this
+     * is targetX - launcherX; Blue is the mirror image. NaN when the pose is not known.
+     */
+    public double getShotDx() {
+        if (!isAvailable()) return Double.NaN;
+        double d = pivotX() - getTargetX();
+        return pose.getAlliance() == Alliance.BLUE ? d : -d;
+    }
+
+    /**
+     * Launcher position relative to the CELL, straight out of its opening (in). The audience CELL opens toward the
+     * audience wall (y = 0) and the far CELL toward the far wall. NaN when the pose is not known.
+     */
+    public double getShotDy() {
+        if (!isAvailable()) return Double.NaN;
+        double d = pivotY() - getTargetY();
+        return getTargetCell() == CellSide.AUDIENCE ? -d : d;
+    }
+
+    /** True when the 2D shot map has entries and is what sets the velocity. */
+    public boolean isUsingShotMap() { return !shotMap.isEmpty(); }
+
+    /** Inches from the current position to the nearest shot-map entry; NaN when the map is empty or the pose unknown. */
+    public double getShotMapNearestIn() {
+        return isAvailable() ? shotMap.distanceToNearest(getShotDx(), getShotDy()) : Double.NaN;
+    }
+
+    /**
+     * Base Pollen velocity: from the 2D shot map when it has entries, otherwise from the old distance table. NaN when
+     * the pose is not known (the launcher then uses its default).
+     */
     public double getPollenBaseVelocity() {
         if (!isAvailable()) return Double.NaN;
+        if (!shotMap.isEmpty()) return shotMap.velocityAt(getShotDx(), getShotDy());
         return interpolate(getPollenDistance(), pollenVel1, pollenVel2, pollenVel3, pollenVel4, pollenVel5);
     }
 
@@ -181,6 +227,8 @@ public class AutoAimSubsystem extends Subsystem {
         telemetry.addLine("TARGET: " + cellName() + "  (auto: the CELL on your half of the field)");
         if (isInNoAimZone()) telemetry.addLine("NO-AIM ZONE (centre two tile rows): the CELLS cannot be reached from here");
         telemetry.addData("Pollen dist / base vel", "%.1f in / %.0f", getPollenDistance(), getPollenBaseVelocity());
+        telemetry.addData("Shot dx / dy", "%.1f / %.1f in  (%s)", getShotDx(), getShotDy(),
+                isUsingShotMap() ? String.format("2D map, nearest entry %.0f in away", getShotMapNearestIn()) : "2D map empty: distance table");
         telemetry.addData("Turret aim", "%.1f deg%s", getTurretTargetDeg(),
                 isTurretTargetInRange() ? "" : "  OUT OF TURRET RANGE - turn the robot");
     }

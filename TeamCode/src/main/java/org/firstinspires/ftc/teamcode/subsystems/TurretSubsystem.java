@@ -271,7 +271,10 @@ public class TurretSubsystem extends Subsystem {
     }
 
     @Override
-    public void stop() { setServo(0); }
+    public void stop() {
+        setServo(0);
+        angle.persist();   // remember the angle across an app restart (code install)
+    }
 
     private void setServo(double p) {
         power = p;
@@ -289,7 +292,7 @@ public class TurretSubsystem extends Subsystem {
         else where = String.format("%.1f deg -> %.1f%s", angle.getAngleDeg(), targetDeg,
                 isOnTarget() ? " ON TARGET" : (isUnwinding() ? " UNWINDING" : ""));
         telemetry.addData("Turret", "%s  [%s]", where, state);
-        if (angle.isHomeDoubtful()) telemetry.addLine("TURRET HOME CHECK FAILED: is it half a turn off? Run Turret Home Reset (utility OpModes)");
+        if (angle.isHomeDoubtful()) telemetry.addLine("TURRET MOVED WHILE THE APP WAS RESTARTING: it may be half a turn off. If so, run Turret Home Reset");
         if (shakeTrips > 0) telemetry.addData("Turret shake guard", "%d trip(s)%s", shakeTrips, isShakeGuardActive() ? "  HOLDING OFF" : "");
     }
 }
