@@ -34,7 +34,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
  * The transfer runs at launchTransferPower whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at
- * intakeTransferPower while only the intake is running. Both start at full power and are stepped with the gp2 dpad;
+ * intakeTransferPower while only the intake is running. They start at 0.7 (shooting) and 1.0 (intake) and are stepped with the gp2 dpad;
  * the stepped values stay until the robot app restarts (same fields as in Panels).
  */
 @Configurable
@@ -44,7 +44,7 @@ public class WholeBotTest extends ModularOpMode {
     public static double intakeMotorSpeed = 1.0;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 1.0;   // transfer belt power while the flywheel is spinning up or shooting
+    public static double launchTransferPower = 0.7;   // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7)
     public static double transferPowerStep = 0.05;    // one gp2 dpad press changes a transfer power by this much
 
     private LocalizerSubsystem localizerSubsystem;
@@ -89,7 +89,7 @@ public class WholeBotTest extends ModularOpMode {
                 this::gateOpen);                       // Pollen gate
         // The belt runs only on the rule above: no automatic nudge when a sensor sees a ball.
         transferSubsystem.setFeedHold(() -> true);
-        // Belt power: full while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
+        // Belt power: launchTransferPower while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
         // The launcher wins when both are happening.
         transferSubsystem.setFeedPower(() -> shooterSubsystem.isSpinning() ? launchTransferPower : intakeTransferPower);
         registerSubsystem(transferSubsystem);

@@ -43,7 +43,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
     public static double intakeMotorSpeed = 1.0;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 1.0;   // transfer belt power while the flywheel is spinning up or shooting
+    public static double launchTransferPower = 0.7;   // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7, same as Whole Bot Test)
 
     // Flywheel target, set by hand (ticks/s).
     public static double startVelocity = 1400;
@@ -114,7 +114,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
                 this::gateOpen);                       // Pollen gate
         // The belt runs only on the rule above: no automatic nudge when a sensor sees a ball.
         transferSubsystem.setFeedHold(() -> true);
-        // Belt power: full while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
+        // Belt power: launchTransferPower while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
         // The launcher wins when both are happening.
         transferSubsystem.setFeedPower(() -> shooterSubsystem.isSpinning() ? launchTransferPower : intakeTransferPower);
         registerSubsystem(transferSubsystem);

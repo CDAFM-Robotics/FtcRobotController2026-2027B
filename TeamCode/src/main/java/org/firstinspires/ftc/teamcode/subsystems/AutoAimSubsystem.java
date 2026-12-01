@@ -34,8 +34,8 @@ public class AutoAimSubsystem extends Subsystem {
     // CELL opening centers (x of each HIVE, y of each CELL side)
     public static double redHiveX = 58.0;
     public static double blueHiveX = 83.5;
-    public static double audienceCellY = 55.0;
-    public static double farCellY = 86.5;
+    public static double audienceCellY = 53.42;   // Dec 1: measured on the field (45.67 + 7.75); was 55.0 from the manual's figures
+    public static double farCellY = 88.08;        // Dec 1: mirror of audienceCellY (141.5 - 53.42); was 86.5 from the manual's figures
 
     // Launcher center offset from the robot center, in INCHES, in the ROBOT frame:
     //   +launcherOffsetX = toward the robot's FRONT (the direction it faces),
