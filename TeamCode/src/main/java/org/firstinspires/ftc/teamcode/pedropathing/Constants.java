@@ -71,12 +71,15 @@ public class Constants {
         c.name.set("pinpoint");
         c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
 
-        // Nov 27 (late): Localization Test showed both pods counting backwards (forward -> -x, left -> -y), so both
-        // directions are REVERSED. The Pinpoint Tuner measured the offsets with the pods still counting backwards,
-        // which negates its result, so the offsets below are the tuner's values (-7.449, 2.694) with the signs
-        // flipped. Check: spin in place - x and y should stay put. If they swing, re-run the Pinpoint Tuner.
-        c.xPodOffset.set(7.44902603269562);
-        c.yPodOffset.set(-2.6935222956139273);
+        // Dec 1: Pinpoint Tuner output with both directions switched to REVERSED and both offset signs flipped to
+        // match (same pod geometry). The tuner printed FORWARD / FORWARD with -5.446 / 3.167 (and -5.217 / 3.737 on the
+        // run before), but with that block deployed the Localization Test counted backwards: forward gave -x and left
+        // gave -y, while a 180 deg spin moved x / y by under 1 in (it was 4.9 in with the old 7.449 / -2.694).
+        // Do not trust the tuner's direction lines on this robot; check them with the Localization Test.
+        // Check 1: push forward -> x goes up, push left -> y goes up.
+        // Check 2: spin 180 deg in place - x and y should stay within about an inch.
+        c.xPodOffset.set(5.446008396899607);
+        c.yPodOffset.set(-3.1673942025252213);
 
         c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
         c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
