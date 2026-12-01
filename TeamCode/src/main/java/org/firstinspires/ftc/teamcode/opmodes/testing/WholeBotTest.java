@@ -29,10 +29,13 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up
  *   right trigger   shoot: the gate opens once the flywheel reaches its target speed and stays open until released
+ *   dpad up / down  transfer belt power while spinning up or shooting, +/- transferPowerStep
+ *   dpad right/left transfer belt power while only intaking, +/- transferPowerStep
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
- * The transfer runs at full power whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at the same
- * power while only the intake is running.
+ * The transfer runs at launchTransferPower whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at
+ * intakeTransferPower while only the intake is running. Both start at full power and are stepped with the gp2 dpad;
+ * the stepped values stay until the robot app restarts (same fields as in Panels).
  */
 @Configurable
 @TeleOp(name = "Whole Bot Test", group = "Testing")
@@ -42,6 +45,7 @@ public class WholeBotTest extends ModularOpMode {
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
     public static double launchTransferPower = 1.0;   // transfer belt power while the flywheel is spinning up or shooting
+    public static double transferPowerStep = 0.05;    // one gp2 dpad press changes a transfer power by this much
 
     private LocalizerSubsystem localizerSubsystem;
     private ShooterSubsystem shooterSubsystem;
@@ -167,6 +171,12 @@ public class WholeBotTest extends ModularOpMode {
         return gateLatched;
     }
 
+    /** One dpad step of a transfer power, kept within 0..1 and rounded so repeated steps do not drift. */
+    private static double stepTransferPower(double power, int direction) {
+        double stepped = power + direction * transferPowerStep;
+        return Math.max(0, Math.min(1, Math.round(stepped * 1000) / 1000.0));
+    }
+
     @Override
     public void init_loop() {
         super.init_loop();
@@ -184,6 +194,12 @@ public class WholeBotTest extends ModularOpMode {
         if (circleNow && !prevCircle) flowerMode = !flowerMode;
         prevCircle = circleNow;
 
+        // gp2 dpad: step the transfer belt power. Up/down = while launching, right/left = while only intaking.
+        if (gamepad2.dpadUpWasPressed())    launchTransferPower = stepTransferPower(launchTransferPower, +1);
+        if (gamepad2.dpadDownWasPressed())  launchTransferPower = stepTransferPower(launchTransferPower, -1);
+        if (gamepad2.dpadRightWasPressed()) intakeTransferPower = stepTransferPower(intakeTransferPower, +1);
+        if (gamepad2.dpadLeftWasPressed())  intakeTransferPower = stepTransferPower(intakeTransferPower, -1);
+
         // gp1 Triangle / Y: restart the extender servos (signal off for a moment, then on again).
         boolean triangleNow = gamepad1.y;
         if (triangleNow && !prevTriangle) intakeSubsystem.restartExtender();
@@ -199,8 +215,10 @@ public class WholeBotTest extends ModularOpMode {
                 intakeSubsystem.isWedgeDown() ? "DOWN" : (flowerMode ? "lowering" : "up"));
         if (intakeSubsystem.isExtenderRestarting()) telemetry.addLine("Extender servos restarting...");
         telemetry.addData("Transfer", transferSubsystem.getMode());
+        telemetry.addData("Transfer power", "launching %.2f (gp2 dpad up/down)   intaking %.2f (gp2 dpad right/left)",
+                launchTransferPower, intakeTransferPower);
         telemetry.addLine("gp1: RT intake (init) | RB intake (retracted) | LB intake (extended) | Circle Flower pickup on/off | LT reverse | Triangle restart extender | hold Share: reset position");
-        telemetry.addLine("gp2: RB spin up | RT shoot");
+        telemetry.addLine("gp2: RB spin up | RT shoot | dpad up/down: launch transfer power | dpad right/left: intake transfer power");
 
         LoopProfiler.mark("opmode");
         super.loop();
