@@ -25,13 +25,15 @@ public class LauncherSubsystem extends Subsystem {
     // Flywheel loop gains. These are pushed into the motor devices every loop, so Panels edits are live.
     // power = (kS + kV*target + kP*err + kI*integral) * (nominalVoltage / Vbat), clamped to [0, 1]. No kD on purpose:
     // hub velocity comes in 20 ticks/s steps and a derivative term only amplifies that.
-    public static double kP = 0.002;
-    public static double kI = 0.0001;
+    public static double kP = 0.004;           // Dec 1: was 0.002. Recovery after a ball took 0.3-0.8 s; try 0.006 if it stays smooth
+    public static double kI = 0.0005;          // Dec 1: was 0.0001, which needed ~20 s to remove an offset
     public static double kIMax = 0.1;          // cap on the integral's contribution, in power units
     // Measured Nov 6 2026 with Launcher Open Loop Test (7 levels 0.2-0.8, both wheels, R^2 0.9994):
     //   pollen kS 0.068 kV 3.72e-4   nectar kS 0.065 kV 3.74e-4   => 12 V free speed ~2500 ticks/s, 0.61 power at 1460
     public static double kS = 0.067;           // static-friction power at nominalVoltage
-    public static double kV = 1.0 / 2680.0;    // power per tick/s at nominalVoltage (was kFF = 1/2700)
+    // Dec 1: kV 1/2680 -> 1/2335. Bot 1.5 logs (Nov 30 and Dec 1, 92 steady windows at 1265-1440 ticks/s) showed the
+    // feedforward about 0.07 power short, so the wheel sat ~27 ticks/s under its target. The Nov 6 fit above was bot 1.0.
+    public static double kV = 1.0 / 2335.0;    // power per tick/s at nominalVoltage
     public static double nominalVoltage = 12.0; // battery compensation reference; 0 disables it
     public static int voltageReadPeriodMs = 250;
     public static int logEveryNLoops = 1;      // LauncherVelocity Log.d cadence; 0 = off
