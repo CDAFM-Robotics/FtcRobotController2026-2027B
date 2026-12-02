@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.pedropathing.Constants;
 import org.firstinspires.ftc.teamcode.pedropathing.Paths;
 import org.firstinspires.ftc.teamcode.subsystems.AutoAimSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.FollowerPoseSource;
+import org.firstinspires.ftc.teamcode.subsystems.AutoTurretAimSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
@@ -51,6 +52,10 @@ public class BlueGardenPushAutonomous extends ModularOpMode {
         registerSubsystem(intakeSubsystem);
         registerSubsystem(transferSubsystem);
         registerSubsystem(launcherSubsystem);
+        // Turret follows our CELL for the whole run (from Start, once homed).
+        AutoTurretAimSubsystem turretAim = new AutoTurretAimSubsystem(hardwareMap, telemetry, new FollowerPoseSource(follower, Alliance.BLUE));
+        registerSubsystem(turretAim);
+        tasks.setTurretOnTarget(turretAim::isOnTarget);   // shots wait for the turret
 
         taskMaster.addTask(
             new SequentialTask(

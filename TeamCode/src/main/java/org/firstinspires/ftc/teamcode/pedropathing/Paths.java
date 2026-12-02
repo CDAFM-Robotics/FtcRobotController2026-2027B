@@ -96,12 +96,37 @@ public class Paths {
             park = f.of(12, 94, 90);
         }
 
-        /** Path 1: forward to the wall, turn slightly right to knock the ball out of the corner, cross to the far side. */
+        /** Path 1 in one piece (no pause): forward to the wall, turn slightly right to knock the ball out of the corner,
+         *  cross to the far side. Red Garden uses startToSweep() + sweepToFar() instead, with a wait in between. */
         public Path startToFar() {
             return path(
                     line(start, wall).constant(start),
                     line(wall, sweep).linear(wall, sweep),
                     line(sweep, far).linear(sweep, far));
+        }
+
+        /** Path 1a: the Garden pickup - forward to the wall, then the twist (turn ~20 deg right) that knocks the ball
+         *  out of the corner. Ends at {@link #sweep}; follow with {@link #sweepToFar()}. */
+        public Path startToSweep() {
+            return path(
+                    line(start, wall).constant(start),
+                    line(wall, sweep).linear(wall, sweep));
+        }
+
+        /** First segment of the Garden pickup on its own, so it can be followed at a reduced speed: straight forward
+         *  into the wall. Follow with {@link #wallToSweep()}. */
+        public Path startToWall() {
+            return line(start, wall).constant(start);
+        }
+
+        /** Second segment of the Garden pickup: the twist (turn ~20 deg right) off the wall. Ends at {@link #sweep}. */
+        public Path wallToSweep() {
+            return line(wall, sweep).linear(wall, sweep);
+        }
+
+        /** Path 1b: from the end of the twist across to the far side. */
+        public Path sweepToFar() {
+            return line(sweep, far).linear(sweep, far);
         }
 
         /** Path 2: out to the far flower and back. */

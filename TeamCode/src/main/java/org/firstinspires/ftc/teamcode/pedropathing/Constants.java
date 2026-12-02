@@ -23,7 +23,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
  * following algorithm — instead of the 2.x {@code FollowerBuilder}/{@code FollowerConstants}. Each
  * piece is configured below and assembled in {@link #createFollower(HardwareMap)}.
  *
- * <p>The localizer and Foresight blocks hold tuned values (Pinpoint Tuner and Foresight Tuner, Nov 2026).
+ * <p>The localizer and Foresight blocks hold tuned values (Pinpoint Tuner and Foresight Tuner, Dec 1, 2026).
  * To re-tune, run the AutoTune procedures registered in {@link Tuning} <b>in this order</b>; each
  * produces the values the next one needs:
  *
@@ -90,7 +90,7 @@ public class Constants {
 
 
     /**
-     * Following algorithm: Foresight. Tuned with the Foresight Tuner (Nov 2026).
+     * Following algorithm: Foresight. Tuned with the Foresight Tuner (Dec 1, 2026).
      *
      * <p>These values are properties of this robot's mass, wheels and battery, so they have no
      * sensible defaults: twelve of {@link ForesightConfig}'s variables throw
@@ -99,27 +99,27 @@ public class Constants {
      */
     public static ForesightConfig foresightConfig = new ForesightConfig(
         c -> {
-            Controller primaryTranslationalForward = Controller.proportional(0.31552990869062886);
-            Controller secondaryTranslationalForward = Controller.proportional(0.1165798701467491);
-            Controller primaryTranslationalLateral = Controller.proportional(0.3968134313803307);
-            Controller secondaryTranslationalLateral = Controller.proportional(0.14661195984486658);
+            Controller primaryTranslationalForward = Controller.proportional(0.29565820984143243);
+            Controller secondaryTranslationalForward = Controller.proportional(0.1092378084035435);
+            Controller primaryTranslationalLateral = Controller.proportional(0.41489777810362877);
+            Controller secondaryTranslationalLateral = Controller.proportional(0.1532936427364811);
 
             c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
             c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
 
-            c.coast.set(Controller.proportionalFeedforward(0.012910126255410138));
-            c.brake.set(Controller.proportionalFeedforward(0.010973607317098618));
+            c.coast.set(Controller.proportionalFeedforward(0.012778231368070388));
+            c.brake.set(Controller.proportionalFeedforward(0.01086149666285983));
 
-            c.headingFeedback.set(Controller.proportional(5.006299838728706));
-            c.headingBrakeCoefficients.set(Vector2D.cartesian(0.04229571819651968, 0.010950766167994097));
+            c.headingFeedback.set(Controller.proportional(5.390559540549541));
+            c.headingBrakeCoefficients.set(Vector2D.cartesian(0.0423606314536155, 0.01084699610015268));
 
-            c.linearBrakeCoefficients.set(Matrix.diag(0.10510081260598154, 0.046043915726641196));
-            c.quadraticBrakeCoefficients.set(Matrix.diag(0.0014232079573974425, 0.002433069976482845));
+            c.linearBrakeCoefficients.set(Matrix.diag(0.08873829910805739, 0.043346131390755265));
+            c.quadraticBrakeCoefficients.set(Matrix.diag(0.0016816836480466658, 0.0025990751523786576));
 
-            c.maxAchievableForwardVelocity.set(73.84358979581263);
-            c.maxAchievableStrafeVelocity.set(54.72310939860315);
-            c.naturalForwardDeceleration.set(30.952686255283027);
-            c.naturalStrafeDeceleration.set(73.90994820445482);
+            c.maxAchievableForwardVelocity.set(76.02326434393112);
+            c.maxAchievableStrafeVelocity.set(57.408933991034836);
+            c.naturalForwardDeceleration.set(29.159992184324196);
+            c.naturalStrafeDeceleration.set(69.17922191349918);
         }
     );
 

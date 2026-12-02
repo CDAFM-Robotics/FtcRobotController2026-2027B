@@ -14,6 +14,7 @@ import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
 public class Tasks {
@@ -30,6 +31,9 @@ public class Tasks {
     private boolean transferActive;
 
     private boolean launcherActive;
+    // Set by autoSpinUpLauncherTask(double): the launcher runs at exactly this speed (ticks/s) instead of the
+    // automatic one. NaN = automatic (the pollenBaseVelocity source given to the constructor).
+    private double fixedLauncherVelocity = Double.NaN;
 
     // How close the wheel must sit to its target before we feed (ticks/s). Hub velocity arrives in ~20 ticks/s
     // steps and the flywheel PID settles with a little steady-state error, so we wait for "at speed", not an exact match.
@@ -37,6 +41,11 @@ public class Tasks {
     // Give up waiting for "at speed" after this long and shoot anyway, so a wheel that never gets there (loose motor or
     // encoder cable, jammed ball) can't stall the auto before it parks. Normal spin-up from 0 takes ~1 s.
     private static final long LAUNCHER_SPIN_UP_TIMEOUT_MS = 3000;
+    // Dec 1: the first Red Garden shot left 1.4 s after Start, as soon as the wheel was at speed, while the turret was
+    // still swinging ~110 deg to the CELL. The launch now also waits for the turret, up to this long (covers a full
+    // unwind, and the ~2.5 s the turret needs after INIT before it can home), then shoots anyway.
+    private static final long TURRET_ON_TARGET_TIMEOUT_MS = 3000;
+    private BooleanSupplier turretOnTarget = () -> true;   // no turret given: never wait
 
     /**
      * @param pollenBaseVelocity base Pollen target (ticks/s), e.g. AutoAimSubsystem::getPollenBaseVelocity. Return NaN
@@ -55,7 +64,8 @@ public class Tasks {
         launcher.setBindings(bindingManager, () -> launcherActive);
         // The launcher recomputes its target as base + manual offset every loop, so the automatic distance-based speed
         // is applied continuously while the wheels are on; the launch task just opens the gate and waits for "at speed".
-        launcher.setVelocitySource(pollenBaseVelocity);
+        // A fixed velocity from autoSpinUpLauncherTask(double) takes over while it is set.
+        launcher.setVelocitySource(() -> Double.isNaN(fixedLauncherVelocity) ? pollenBaseVelocity.getAsDouble() : fixedLauncherVelocity);
     }
 
 
@@ -89,13 +99,35 @@ public class Tasks {
         // Just open the gate: the launcher pulls its target from the velocity sources (AutoAim's distance table, or the
         // fixed defaults when a source returns NaN) every loop, so there is no fixed speed to set here.
         return new InstantTask(
-            () -> launcherActive = true
+            () -> {
+                fixedLauncherVelocity = Double.NaN;   // back to the automatic speed
+                launcherActive = true;
+            }
+        );
+    }
+
+    /**
+     * Like {@link #autoSpinUpLauncherTask()}, but spins the Pollen wheel up to exactly this velocity instead of the
+     * automatic distance-based one. The fixed velocity stays in force (autoWaitForLauncherVelocityTask waits for it)
+     * until autoStopLauncherTask() or the no-argument autoSpinUpLauncherTask() runs.
+     *
+     * @param velocity flywheel target in ticks/s
+     */
+    public Task autoSpinUpLauncherTask(double velocity) {
+        return new InstantTask(
+            () -> {
+                fixedLauncherVelocity = velocity;
+                launcherActive = true;
+            }
         );
     }
 
     public Task autoStopLauncherTask() {
         return new InstantTask(
-            () -> launcherActive = false
+            () -> {
+                launcherActive = false;
+                fixedLauncherVelocity = Double.NaN;   // the next spin-up is automatic unless it names a velocity
+            }
         );
     }
 
@@ -112,10 +144,24 @@ public class Tasks {
         );
     }
 
+    /** Makes every launch wait for the turret, e.g. AutoTurretAimSubsystem::isOnTarget. */
+    public void setTurretOnTarget(BooleanSupplier turretOnTarget) {
+        this.turretOnTarget = turretOnTarget;
+    }
+
+    /** Wait until the turret is settled on the CELL, or TURRET_ON_TARGET_TIMEOUT_MS passes, whichever comes first. */
+    public Task autoWaitForTurretTask() {
+        return new RaceTask(
+            new WaitUntilTask(() -> turretOnTarget.getAsBoolean()),
+            new SleepTask(TURRET_ON_TARGET_TIMEOUT_MS)
+        );
+    }
+
     public Task autoGetLaunchAllTask() {
         return new SequentialTask(
             autoSpinUpLauncherTask(),
             autoWaitForLauncherVelocityTask(),
+            autoWaitForTurretTask(),          // the turret has been moving during the spin-up; usually already there
             autoStartTransferTask(),
             autoStartTransferServoTask(),
             new SleepTask(1000),
