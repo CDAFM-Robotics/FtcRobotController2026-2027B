@@ -24,8 +24,8 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up
  *   right trigger   shoot: the gate opens once the flywheel reaches its target speed and stays open until released
- *   dpad up / down  target velocity + / - coarseStep (50 ticks/s)
- *   dpad right/left target velocity + / - fineStep (10 ticks/s)
+ *   dpad up / down  target velocity + / - fineStep (10 ticks/s)
+ *   dpad right/left target velocity + / - coarseStep (50 ticks/s)
  *   Cross / A       SAVE this spot: appends the position and the current target velocity to the file
  *   Square / X      undo: removes the last saved line
  *   Triangle / Y    set the target velocity to what the current map / table gives for this spot
@@ -196,12 +196,67 @@ public class ShooterVelocityTuner extends ModularOpMode {
         return gateLatched;
     }
 
+    // Ball count (Dec 1). A ball is counted each time the wheel falls more than ballDropTicks below its target; two
+    // balls going through together count as one. The count starts again at the next gate opening.
+    public static double ballDropTicks = 40;
+    public static double ballRecoverTicks = 15;   // the wheel is back from a ball once it is within this of target
+    private int ballsShot = 0;
+    private boolean wheelInDip = false;
+
+    // Belt travel per volley (Dec 1), to find how many belt encoder ticks it takes to shoot all four balls. The count
+    // starts at 0 when the gate opens; ballBeltTicks[i] is the travel when ball i+1 slowed the wheel. The numbers
+    // stay on the Driver Station after RT is released and go to the log under "BeltTicks". The wheel reading lags the
+    // ball by a few hundredths of a second, so each number is slightly more than the belt really needed.
+    private boolean volleyRunning = false;
+    private int volleyStartPos = 0;
+    private int volleyBeltTicks = 0;
+    private final int[] ballBeltTicks = new int[12];
+
+    /** Run once per loop, after updateGateLatch(). */
+    private void updateBallCount() {
+        int pos = transferSubsystem.getMotorPosition();
+        if (!gateLatched) {
+            if (volleyRunning) {
+                volleyRunning = false;
+                com.qualcomm.robotcore.util.RobotLog.dd("BeltTicks", "volley end: balls=%d ticks_at_balls=%s total_while_open=%d",
+                        ballsShot, ballBeltTicksText(), volleyBeltTicks);
+            }
+            wheelInDip = false;
+            return;
+        }
+        if (!volleyRunning) {
+            volleyRunning = true;
+            volleyStartPos = pos;
+            ballsShot = 0;
+        }
+        volleyBeltTicks = Math.abs(pos - volleyStartPos);
+        double below = shooterSubsystem.getTargetVelocity() - Math.abs(shooterSubsystem.getCurrentVelocity());
+        if (!wheelInDip && below > ballDropTicks) {
+            wheelInDip = true;
+            if (ballsShot < ballBeltTicks.length) ballBeltTicks[ballsShot] = volleyBeltTicks;
+            ballsShot++;
+            com.qualcomm.robotcore.util.RobotLog.dd("BeltTicks", "ball=%d ticks=%d", ballsShot, volleyBeltTicks);
+        } else if (wheelInDip && below <= ballRecoverTicks) {
+            wheelInDip = false;
+        }
+    }
+
+    private String ballBeltTicksText() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(ballsShot, ballBeltTicks.length); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(ballBeltTicks[i]);
+        }
+        return sb.length() == 0 ? "-" : sb.toString();
+    }
+
     /** gp2 velocity adjustment, save, undo and load-from-map. */
     private void updateTuning() {
-        if (gamepad2.dpadUpWasPressed())    targetVelocity += coarseStep;
-        if (gamepad2.dpadDownWasPressed())  targetVelocity -= coarseStep;
-        if (gamepad2.dpadRightWasPressed()) targetVelocity += fineStep;
-        if (gamepad2.dpadLeftWasPressed())  targetVelocity -= fineStep;
+        // Dec 1: up/down is the fine step (10) and right/left the coarse one (50); it was the other way round.
+        if (gamepad2.dpadUpWasPressed())    targetVelocity += fineStep;
+        if (gamepad2.dpadDownWasPressed())  targetVelocity -= fineStep;
+        if (gamepad2.dpadRightWasPressed()) targetVelocity += coarseStep;
+        if (gamepad2.dpadLeftWasPressed())  targetVelocity -= coarseStep;
         if (gamepad2.yWasPressed()) {
             double map = shooterSubsystem.getMapVelocity();
             if (!Double.isNaN(map)) targetVelocity = Math.round(map / fineStep) * fineStep;
@@ -281,6 +336,9 @@ public class ShooterVelocityTuner extends ModularOpMode {
     public void loop() {
         LoopProfiler.begin();
         updateGateLatch();
+        updateBallCount();
+        telemetry.addData("Shooting belt", "%.2f   balls counted %d", launchTransferPower, ballsShot);
+        telemetry.addData("Belt ticks", "at each ball: %s   total with gate open: %d", ballBeltTicksText(), volleyBeltTicks);
 
         // gp1 Circle / B: toggle Flower pickup on each press.
         boolean circleNow = gamepad1.b;
@@ -309,7 +367,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
         if (intakeSubsystem.isExtenderRestarting()) telemetry.addLine("Extender servos restarting...");
         telemetry.addData("Transfer", transferSubsystem.getMode());
         telemetry.addLine("gp1: RT intake (init) | RB intake (retracted) | LB intake (extended) | Circle Flower pickup on/off | LT reverse | Triangle restart extender | hold Share: reset position");
-        telemetry.addLine("gp2: RB spin up | RT shoot | dpad up/down +/-" + (int) coarseStep + " | dpad right/left +/-" + (int) fineStep + " | Cross SAVE | Square undo | Triangle load map value");
+        telemetry.addLine("gp2: RB spin up | RT shoot | dpad up/down +/-" + (int) fineStep + " | dpad right/left +/-" + (int) coarseStep + " | Cross SAVE | Square undo | Triangle load map value");
 
         LoopProfiler.mark("opmode");
         super.loop();

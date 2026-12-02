@@ -64,8 +64,26 @@ public class AutoAimSubsystem extends Subsystem {
     //   velocity = flywheel target in ticks/s that scored from there.
     // Defined that way the same rows serve both alliances and both CELLS (see getShotDx / getShotDy).
     // Rows come from the "Shooter Velocity Tuner" OpMode, which appends them to /sdcard/FIRST/shot_map.csv.
-    // TODO: the map is EMPTY - not measured on bot 1.5 yet. While it is empty the old distance table below is used.
+    // Measured Dec 1 2026 (about 18:00-18:15) on bot 1.5 at the Red audience CELL: one ball at a time, belt 0.7,
+    // flywheel gains of 2adac12. Rows 19-24 of that day's shot_map.csv, all tuned the same way: the ball drops in
+    // after the top of its arc (halfway between the lowest speed that drops in and the speed where it first touches
+    // the top wall of the CELL).
+    // Not used, because they were tuned to "any shot that scores" (some hit the top wall on the way up) or on
+    // another battery, and read 20-80 ticks/s higher than the rows above taken at the same places:
+    //   Nov 29 (old Pinpoint offsets): rows 2-6 of the file.
+    //   Dec 1, battery later swapped out: { 38.03, 47.55, 1360 }, { 41.09, 30.38, 1350 }, { 31.03, 30.34, 1300 },
+    //     { 20.95, 30.37, 1310 }
+    //   Dec 1, 17:15-17:36: { 29.20, 36.94, 1260 }, { 17.88, 30.11, 1250 }, { 7.22, 50.07, 1280 },
+    //     { 6.53, 41.77, 1270 }, { 6.04, 34.92, 1260 }, { -22.87, 52.69, 1320 }, { -16.64, 39.94, 1240 },
+    //     { -13.20, 32.66, 1280 }
     public static final double[][] SHOT_MAP_POINTS = {
+            // dx,     dy,    velocity     distance (in), field x, y
+            { 51.14, 48.10, 1440 },   // 70.2   9.8,  9.6  alliance-wall side, far (Red corner)
+            { 30.71, 35.90, 1260 },   // 47.3  30.2, 21.8  alliance-wall side
+            { 10.25, 51.05, 1260 },   // 52.1  51.2,  6.3  straight on, far
+            {  9.55, 35.43, 1220 },   // 36.7  51.9, 21.9  straight on, close
+            {-20.37, 51.06, 1320 },   // 55.0  81.9,  6.2  field-centre side, far
+            {-12.91, 33.68, 1200 },   // 36.1  74.2, 23.8  field-centre side, close
     };
     private static final ShotVelocityMap shotMap = new ShotVelocityMap(SHOT_MAP_POINTS);
 
