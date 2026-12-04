@@ -28,8 +28,12 @@ public class LauncherOpenLoopTest extends OpMode {
     public static double powerStart = 0.2;
     public static double powerStep = 0.1;
     public static double powerMax = 0.8;
-    public static double holdSeconds = 2.5;     // per level
-    public static double settleSeconds = 1.2;   // last part of each hold counted as steady state
+    // Dec 4 2026: was 2.5 s per level with the last 1.2 s counted as settled. On bot 1.5 the wheel's time constant is
+    // about 1.3 s, so the speed was still climbing when each level ended (0.6 power: 1277 -> 1288 ticks/s in the last
+    // half second, heading for about 1345) and the "settled" speeds read 60-130 ticks/s low, which inflates kS.
+    // 8 s is six time constants; the last 2 s are within 1 % of the final speed.
+    public static double holdSeconds = 8.0;     // per level
+    public static double settleSeconds = 2.0;   // last part of each hold counted as steady state
     public static double nominalVoltage = 12.0;
 
     private DcMotorEx pollen;

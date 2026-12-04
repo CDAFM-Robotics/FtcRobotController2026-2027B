@@ -30,10 +30,21 @@ public class LauncherSubsystem extends Subsystem {
     public static double kIMax = 0.1;          // cap on the integral's contribution, in power units
     // Measured Nov 6 2026 with Launcher Open Loop Test (7 levels 0.2-0.8, both wheels, R^2 0.9994):
     //   pollen kS 0.068 kV 3.72e-4   nectar kS 0.065 kV 3.74e-4   => 12 V free speed ~2500 ticks/s, 0.61 power at 1460
-    public static double kS = 0.067;           // static-friction power at nominalVoltage
+    // Dec 4 2026, bot 1.5 (second shaft with the 36 mm acceleration wheel added since the Nov 6 fit): Launcher Open
+    // Loop Test with 8 s per level (the old 2.5 s was too short to settle, see that OpMode), no balls, 12.3-12.6 V.
+    // Settled speeds 322 / 592 / 862 / 1084 / 1346 / 1636 / 1907 ticks/s at 0.2 .. 0.8 power. It is not one straight
+    // line: about 0.02 power of extra drag comes in between 860 and 1080 ticks/s. kS and kV are the fit over the four
+    // levels from 1084 up (the shooting range), good to 0.004 power there; below ~1000 this reads up to 0.03 high,
+    // which only matters during spin-up. Before: kS 0.067 (bot 1.0) with kV 1/2335.
+    // Checked the same day with Launcher Step Test at 1460: mean 1460, 89 % of samples exactly on target, integral
+    // under 0.002 power, +20 overshoot, at speed in 1.30 s.
+    public static double kS = 0.122;           // constant-drag power at nominalVoltage, for 1000-1900 ticks/s
     // Dec 1: kV 1/2680 -> 1/2335. Bot 1.5 logs (Nov 30 and Dec 1, 92 steady windows at 1265-1440 ticks/s) showed the
     // feedforward about 0.07 power short, so the wheel sat ~27 ticks/s under its target. The Nov 6 fit above was bot 1.0.
-    public static double kV = 1.0 / 2335.0;    // power per tick/s at nominalVoltage
+    // Dec 4: 1/2335 -> 1/2720 together with kS 0.067 -> 0.122 (see above). The slope is almost bot 1.0's again; the
+    // extra shaft shows up as constant drag. The Dec 1 change had put its whole shortfall into kV because its data
+    // (1265-1440 ticks/s) could not tell kS from kV.
+    public static double kV = 1.0 / 2720.0;    // power per tick/s at nominalVoltage
     public static double nominalVoltage = 12.0; // battery compensation reference; 0 disables it
     public static int voltageReadPeriodMs = 250;
     public static int logEveryNLoops = 1;      // LauncherVelocity Log.d cadence; 0 = off
