@@ -4,7 +4,6 @@ import android.util.Log;
 
 import com.cdarobotics.cdalib.bindings.BindingManager;
 import com.cdarobotics.cdalib.devices.actuators.CRServoDevice;
-import com.cdarobotics.cdalib.devices.actuators.MotorDevice;
 import com.cdarobotics.cdalib.devices.actuators.ServoDevice;
 import com.cdarobotics.cdalib.devices.sensors.RevColorSensorV3Device;
 import com.cdarobotics.cdalib.subsystems.Subsystem;
@@ -17,6 +16,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.NormalizedRGBA;
+import org.firstinspires.ftc.teamcode.devices.FlywheelMotorDevice;
 import org.firstinspires.ftc.teamcode.util.LoopProfiler;
 
 import java.util.function.BooleanSupplier;
@@ -51,7 +51,33 @@ public class TransferSubsystem extends Subsystem {
     public static int reverseStepTicks = 150;        // encoder ticks = one ball space (tune: see "last reverse step" telemetry)
     public static double reverseStepTimeoutSec = 0.5; // safety stop if the encoder doesn't reach the count (jam, unplugged)
 
-    private final MotorDevice transferMotor;
+    // Belt velocity loop (Dec 4 2026). The belt used to run on raw power, so its speed fell with load and battery:
+    // at 0.7 it did about 1700 ticks/s free and 1000-1500 with a ball stuck between the transfer and the shooter.
+    // WHILE THE GATE IS OPEN, a forward belt "power" (transferMotorPower, the OpMode's feed power) is now a FRACTION of
+    // beltMaxVelocity and the loop holds that speed: 0.7 -> 1680 ticks/s. With the gate closed the belt stays on raw
+    // power, as does the reverse step: a ball held against the closed gate stops the belt (400-700 ticks/s seen), and
+    // a speed loop answers that with full power for the whole spin-up.
+    // Same loop as the flywheel (FlywheelMotorDevice): power = (kS + kV*target + kP*err + kI*integral) * 12 / Vbat.
+    // First values (kS 0.08, kV 1/2900, kP 0.003, kI 0.002, loop on whenever the belt ran) hunted at 3 Hz between 0 and
+    // full power, +/-300 ticks/s: the speed reading is about 60 ms late and the belt gains about 7000 ticks/s per
+    // second at full power, so kP above roughly 0.0035 cannot be stable; 0.003 was on the edge. kP is now 0.0008.
+    // kS and kV: nine shots on Dec 4 (15:58) held about 1560 ticks/s on 0.62 power (at 12 V) once the ball had gone,
+    // which is what kS 0.08 + kV 1/2900 gives. (That run used kV 1/5000, a wrong guess taken from the hunting run's
+    // average power, and sat 100 ticks/s under target while the integral caught up.)
+    // In those nine shots the ball reached the wheel 158-187 ms after the gate opened, every time; on raw power it took
+    // about 0.5 s, or stuck in the dead space until the gate closed (4 of 10). The loop goes to full power for the
+    // first 0.15 s after the gate opens because the belt is then at about 900 ticks/s against the ball.
+    // beltVelocityControl = false goes back to raw power. The TransferVelocity log records loop and raw-power runs.
+    public static boolean beltVelocityControl = true;
+    public static double beltMaxVelocity = 2400;      // ticks/s that a belt "power" of 1.0 asks for
+    public static double beltKS = 0.08;
+    public static double beltKV = 1.0 / 2900.0;
+    public static double beltKP = 0.0008;
+    public static double beltKI = 0.002;
+    public static double beltKIMax = 0.4;             // cap on the integral's share of the power
+    public static boolean logBeltVelocity = true;     // one TransferVelocity line per loop while the belt runs
+
+    private final FlywheelMotorDevice transferMotor;
 
     private final ServoDevice pollenGateServo;
     // Both sensors go through CDALib's RevColorSensorV3Device: one 14-byte I2C read per sensor per loop in update(),
@@ -106,8 +132,13 @@ public class TransferSubsystem extends Subsystem {
 
 
     public TransferSubsystem(HardwareMap hardwareMap, String transferMotorName, String pollenGateServoName){
-        transferMotor = new MotorDevice(hardwareMap, transferMotorName);
-        transferMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        transferMotor = new FlywheelMotorDevice(hardwareMap, transferMotorName);
+        // The loop above drives raw power, so the hub's own velocity PID must not sit underneath it.
+        transferMotor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        // FLOAT (Dec 4 2026; was BRAKE since Nov 6 so that a queued ball stopped when the feed stopped). With FLOAT the
+        // belt coasts on after the feed stops, so the reverse step and a stopped feed both travel a little further.
+        transferMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        transferMotor.setFeedbackMagnitude(true);   // belt speed, whichever way this encoder counts
 
 
         pollenGateServo = new ServoDevice(hardwareMap, pollenGateServoName);
@@ -226,11 +257,15 @@ public class TransferSubsystem extends Subsystem {
      *  suppressing a nudge. REVERSE: motor backwards for the reverse nudge. OFF: nothing. */
     public Mode getMode() { return lastMode; }
     public double getMotorCommand() { return lastMotorCmd; }
+    /** Belt speed target (ticks/s; 0 when stopped or on raw power) and measured belt speed. */
+    public double getBeltTargetVelocity() { return transferMotor.getTargetVelocity(); }
+    public double getBeltVelocity() { return Math.abs(transferMotor.getCurrentVelocity()); }
+    /** Power actually sent to the belt motor this loop (-1..1). */
+    public double getBeltPower() { return transferMotor.getLastOutput(); }
     public double getServoCommand() { return lastServoCmd; }
 
     @Override
     public void init() {
-        // BRAKE so a queued ball stops when the feed gate closes instead of coasting on into the flywheel.
     }
 
     @Override
@@ -293,7 +328,16 @@ public class TransferSubsystem extends Subsystem {
         double runPower = feedPower != null ? feedPower.getAsDouble() : transferMotorPower;
         double motorCmd = manualRun ? runPower : (reverse ? -reverseNudgePower : (elementDetected ? autoNudgePower : 0));
 
-        transferMotor.setPower(motorCmd);
+        // Forward with the gate open: hold motorCmd * beltMaxVelocity. Gate closed, backwards (reverse step), stopped,
+        // or the loop switched off: raw power.
+        if (beltVelocityControl && motorCmd > 0 && bindingManager.checkBinding("pollenGate")) {
+            transferMotor.setGains(beltKS, beltKV, beltKP, beltKI, beltKIMax);
+            transferMotor.setOpenLoopPower(0);
+            transferMotor.setVelocity(motorCmd * beltMaxVelocity);
+        } else {
+            transferMotor.setVelocity(0);
+            transferMotor.setOpenLoopPower(motorCmd);
+        }
 
         boolean ballSeen = hasGameElement() || nudgeRequest.getAsBoolean();
         lastMode = manualRun ? Mode.FULL : (reverse ? Mode.REVERSE
@@ -307,6 +351,13 @@ public class TransferSubsystem extends Subsystem {
         }
 
         transferMotor.update();
+        if (logBeltVelocity && motorCmd != 0) {
+            Log.d("TransferVelocity", "t_ms=" + (System.nanoTime() / 1_000_000L)
+                    + " belt_target=" + (int) transferMotor.getTargetVelocity()
+                    + " belt_actual=" + (int) Math.abs(transferMotor.getCurrentVelocity())
+                    + " belt_power=" + Math.round(transferMotor.getLastOutput() * 1000) / 1000.0
+                    + " vbat=" + Math.round(transferMotor.getBatteryVoltage() * 100) / 100.0);
+        }
 
         pollenGateServo.update();
 

@@ -24,6 +24,10 @@ import com.qualcomm.robotcore.hardware.VoltageSensor;
  *   <li>Gains are plain setters and may be changed on every loop, so Panels edits take effect live.</li>
  *   <li>Zero-power behavior is never queried. It is set once in init; "target 0 means power 0" needs no bus read.</li>
  * </ul>
+ *
+ * Also used for the transfer belt (Dec 4 2026). Two options exist for that: {@link #setOpenLoopPower}, a raw power
+ * applied while the target is 0 (the belt's reverse step runs backwards, which the loop never does), and
+ * {@link #setFeedbackMagnitude}, which closes the loop on the speed regardless of the encoder's sign.
  */
 public class FlywheelMotorDevice extends MotorDevice {
 
@@ -41,6 +45,8 @@ public class FlywheelMotorDevice extends MotorDevice {
     private long lastVoltageReadNs = 0;
 
     private double targetVelocity = 0.0;
+    private double openLoopPower = 0.0;     // raw power used while targetVelocity is 0; 0 = stopped
+    private boolean feedbackMagnitude = false;
     private double integral = 0.0;
     private double lastError = 0.0;
     private long lastTimeNs = 0;          // 0 => no previous sample yet
@@ -90,6 +96,17 @@ public class FlywheelMotorDevice extends MotorDevice {
         targetVelocity = ticksPerSecond;
     }
 
+    /** Raw power (-1..1) applied while the velocity target is 0 or less. Leave at 0 for "target 0 means stopped". */
+    public void setOpenLoopPower(double power) {
+        openLoopPower = Math.max(-1.0, Math.min(1.0, power));
+    }
+
+    /** true: the loop uses |velocity|, so it works whichever way the encoder counts. Forward-only loops only. */
+    public FlywheelMotorDevice setFeedbackMagnitude(boolean magnitude) {
+        feedbackMagnitude = magnitude;
+        return this;
+    }
+
     public double getTargetVelocity() { return targetVelocity; }
     public double getLastVelocity() { return lastVelocity; }
     public double getLastOutput() { return lastOutput; }
@@ -120,13 +137,15 @@ public class FlywheelMotorDevice extends MotorDevice {
         if (targetVelocity <= 0.0) {
             integral = 0.0;
             lastError = 0.0;
-            lastFeedforward = lastProportional = lastIntegralTerm = lastOutput = 0.0;
-            setPower(0.0);
+            lastFeedforward = lastProportional = lastIntegralTerm = 0.0;
+            lastOutput = openLoopPower;
+            setPower(openLoopPower);
             super.update();
             return;
         }
 
         lastVelocity = getCurrentVelocity();           // bulk-cached read, one per loop
+        if (feedbackMagnitude) lastVelocity = Math.abs(lastVelocity);
         double error = targetVelocity - lastVelocity;
 
         lastFeedforward = kS + kV * targetVelocity;
