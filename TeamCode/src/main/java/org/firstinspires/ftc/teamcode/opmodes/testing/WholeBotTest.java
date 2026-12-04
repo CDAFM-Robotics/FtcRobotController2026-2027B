@@ -28,7 +28,8 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up
- *   right trigger   shoot: the gate opens once the flywheel reaches its target speed and stays open until released
+ *   right trigger   shoot: the gate opens once the flywheel has held its target speed for gateSettleSec and stays
+ *                   open until released
  *   dpad up / down  transfer belt power while spinning up or shooting, +/- transferPowerStep
  *   dpad right/left transfer belt power while only intaking, +/- transferPowerStep
  *
@@ -152,13 +153,25 @@ public class WholeBotTest extends ModularOpMode {
     // gateRecloseDropTicks > 0 brings back a safety re-close: the gate shuts again if the wheel falls that many
     // ticks/s below its target, and re-opens when it is back at speed. 0 = never re-close while RT is held.
     public static double gateRecloseDropTicks = 0;
+    // Settle time (Dec 4 2026): the wheel must have been at speed for this long, without a break, before the gate
+    // opens. Without it the gate opened the instant the wheel first touched the ready band, still accelerating, and
+    // with the belt speed loop the ball is at the wheel 0.1-0.18 s later. In seven such shots the exit speed spread
+    // was +/-3.6 % and rose with how late the ball arrived; with the wheel in band 0.4-1.3 s first (driver pre-spin)
+    // it was +/-1.3 %. A pre-spin on gp2 RB counts, so RT after a settled pre-spin opens the gate at once. 0 = no wait.
+    public static double gateSettleSec = 0.3;
     private boolean gateLatched = false;
+    private long atSpeedSinceNs = 0;   // when the wheel last entered the ready band; 0 = not at speed
 
     /** Run once per loop, before the subsystems update. */
     private void updateGateLatch() {
+        long now = System.nanoTime();
+        if (!shooterSubsystem.isAtSpeed()) atSpeedSinceNs = 0;
+        else if (atSpeedSinceNs == 0) atSpeedSinceNs = now;
+        boolean settled = atSpeedSinceNs != 0 && (now - atSpeedSinceNs) >= (long) (gateSettleSec * 1e9);
+
         if (!shooting()) {
             gateLatched = false;
-        } else if (shooterSubsystem.isAtSpeed()) {
+        } else if (settled) {
             gateLatched = true;
         } else if (gateRecloseDropTicks > 0
                 && shooterSubsystem.getCurrentVelocity() < shooterSubsystem.getTargetVelocity() - gateRecloseDropTicks) {
@@ -166,7 +179,7 @@ public class WholeBotTest extends ModularOpMode {
         }
     }
 
-    /** The gate opens once the flywheel has reached its target speed, and stays open while gp2 RT is held. */
+    /** The gate opens once the flywheel has held its target speed for gateSettleSec, and stays open while gp2 RT is held. */
     private boolean gateOpen() {
         return gateLatched;
     }
@@ -272,6 +285,8 @@ public class WholeBotTest extends ModularOpMode {
                 intakeSubsystem.isWedgeDown() ? "DOWN" : (flowerMode ? "lowering" : "up"));
         if (intakeSubsystem.isExtenderRestarting()) telemetry.addLine("Extender servos restarting...");
         telemetry.addData("Transfer", transferSubsystem.getMode());
+        telemetry.addData("Belt", "%.0f / %.0f ticks/s   power %.2f", transferSubsystem.getBeltVelocity(),
+                transferSubsystem.getBeltTargetVelocity(), transferSubsystem.getBeltPower());
         telemetry.addData("Transfer power", "launching %.2f (gp2 dpad up/down)   intaking %.2f (gp2 dpad right/left)",
                 launchTransferPower, intakeTransferPower);
         telemetry.addLine("gp1: RT intake (init) | RB intake (retracted) | LB intake (extended) | Circle Flower pickup on/off | LT reverse | Triangle restart extender | hold Share: reset position");
