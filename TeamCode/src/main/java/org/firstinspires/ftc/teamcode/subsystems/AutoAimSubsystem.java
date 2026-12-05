@@ -32,10 +32,10 @@ import org.firstinspires.ftc.teamcode.util.ShotVelocityMap;
 public class AutoAimSubsystem extends Subsystem {
 
     // CELL opening centers (x of each HIVE, y of each CELL side)
-    // Dec 5: red 58.0 -> 56.5 from shooting at the Red Garden (audience) CELL; blue is its mirror (141.5 - 56.5), was
-    // 83.5. 58.0 / 83.5 were the manual's figures (field centre 70.75 -/+ 12.75). The same x serves both CELLS of a HIVE.
-    public static double redHiveX = 56.5;
-    public static double blueHiveX = 85.0;
+    // From the manual's figures (field centre 70.75 -/+ 12.75). The same x serves both CELLS of a HIVE.
+    // Dec 5: 56.5 / 85.0 (and 56.0 / 85.5) were tried while shooting at the Red Garden CELL and put back the same day.
+    public static double redHiveX = 58.0;
+    public static double blueHiveX = 83.5;
     public static double audienceCellY = 53.42;   // Dec 1: measured on the field (45.67 + 7.75); was 55.0 from the manual's figures
     public static double farCellY = 88.08;        // Dec 1: mirror of audienceCellY (141.5 - 53.42); was 86.5 from the manual's figures
 
