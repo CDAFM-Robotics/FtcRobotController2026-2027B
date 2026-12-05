@@ -43,6 +43,9 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
 public class WholeBotTest extends ModularOpMode {
 
     public static double intakeMotorSpeed = 1.0;
+    // Reverse runs slower than intake so a ball is dropped just outside the robot, not thrown. 0.4 is a first guess
+    // (Dec 4, not measured); change it in Panels.
+    public static double intakeReverseSpeed = 0.4;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
     public static double launchTransferPower = 0.7;   // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7)
@@ -75,7 +78,7 @@ public class WholeBotTest extends ModularOpMode {
         intakeSubsystem = new IntakeSubsystem(
                 hardwareMap, telemetry, "intakeMotor", "leftExtenderServo", "rightExtenderServo", "wedgeServo");
         intakeSubsystem.setBindings(bindingManager,
-                () -> intakeReversing() ? -intakeMotorSpeed : (intakeRunning() ? intakeMotorSpeed : 0.0),
+                () -> intakeReversing() ? -intakeReverseSpeed : (intakeRunning() ? intakeMotorSpeed : 0.0),
                 this::extenderOut,
                 this::flowerBar,
                 this::extenderInit);   // nothing held: retracted (IntakeSubsystem's default)
