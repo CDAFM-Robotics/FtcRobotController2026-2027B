@@ -196,60 +196,6 @@ public class ShooterVelocityTuner extends ModularOpMode {
         return gateLatched;
     }
 
-    // Ball count (Dec 1). A ball is counted each time the wheel falls more than ballDropTicks below its target; two
-    // balls going through together count as one. The count starts again at the next gate opening.
-    public static double ballDropTicks = 40;
-    public static double ballRecoverTicks = 15;   // the wheel is back from a ball once it is within this of target
-    private int ballsShot = 0;
-    private boolean wheelInDip = false;
-
-    // Belt travel per volley (Dec 1), to find how many belt encoder ticks it takes to shoot all four balls. The count
-    // starts at 0 when the gate opens; ballBeltTicks[i] is the travel when ball i+1 slowed the wheel. The numbers
-    // stay on the Driver Station after RT is released and go to the log under "BeltTicks". The wheel reading lags the
-    // ball by a few hundredths of a second, so each number is slightly more than the belt really needed.
-    private boolean volleyRunning = false;
-    private int volleyStartPos = 0;
-    private int volleyBeltTicks = 0;
-    private final int[] ballBeltTicks = new int[12];
-
-    /** Run once per loop, after updateGateLatch(). */
-    private void updateBallCount() {
-        int pos = transferSubsystem.getMotorPosition();
-        if (!gateLatched) {
-            if (volleyRunning) {
-                volleyRunning = false;
-                com.qualcomm.robotcore.util.RobotLog.dd("BeltTicks", "volley end: balls=%d ticks_at_balls=%s total_while_open=%d",
-                        ballsShot, ballBeltTicksText(), volleyBeltTicks);
-            }
-            wheelInDip = false;
-            return;
-        }
-        if (!volleyRunning) {
-            volleyRunning = true;
-            volleyStartPos = pos;
-            ballsShot = 0;
-        }
-        volleyBeltTicks = Math.abs(pos - volleyStartPos);
-        double below = shooterSubsystem.getTargetVelocity() - Math.abs(shooterSubsystem.getCurrentVelocity());
-        if (!wheelInDip && below > ballDropTicks) {
-            wheelInDip = true;
-            if (ballsShot < ballBeltTicks.length) ballBeltTicks[ballsShot] = volleyBeltTicks;
-            ballsShot++;
-            com.qualcomm.robotcore.util.RobotLog.dd("BeltTicks", "ball=%d ticks=%d", ballsShot, volleyBeltTicks);
-        } else if (wheelInDip && below <= ballRecoverTicks) {
-            wheelInDip = false;
-        }
-    }
-
-    private String ballBeltTicksText() {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(ballsShot, ballBeltTicks.length); i++) {
-            if (i > 0) sb.append(", ");
-            sb.append(ballBeltTicks[i]);
-        }
-        return sb.length() == 0 ? "-" : sb.toString();
-    }
-
     /** gp2 velocity adjustment, save, undo and load-from-map. */
     private void updateTuning() {
         // Dec 1: up/down is the fine step (10) and right/left the coarse one (50); it was the other way round.
@@ -336,9 +282,6 @@ public class ShooterVelocityTuner extends ModularOpMode {
     public void loop() {
         LoopProfiler.begin();
         updateGateLatch();
-        updateBallCount();
-        telemetry.addData("Shooting belt", "%.2f   balls counted %d", launchTransferPower, ballsShot);
-        telemetry.addData("Belt ticks", "at each ball: %s   total with gate open: %d", ballBeltTicksText(), volleyBeltTicks);
 
         // gp1 Circle / B: toggle Flower pickup on each press.
         boolean circleNow = gamepad1.b;

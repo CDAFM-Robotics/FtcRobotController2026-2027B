@@ -7,6 +7,7 @@ import com.cdarobotics.cdalib.devices.actuators.CRServoDevice;
 import com.cdarobotics.cdalib.devices.actuators.ServoDevice;
 import com.cdarobotics.cdalib.devices.sensors.RevColorSensorV3Device;
 import com.cdarobotics.cdalib.subsystems.Subsystem;
+import com.qualcomm.hardware.broadcom.BroadcomColorSensor;
 import com.qualcomm.hardware.lynx.LynxI2cDeviceSynch;
 import com.qualcomm.hardware.rev.RevColorSensorV3;
 import com.qualcomm.robotcore.hardware.I2cDeviceSynchSimple;
@@ -91,6 +92,31 @@ public class TransferSubsystem extends Subsystem {
     // 1.83-1.86 cm; empty and a ball in the second motor-zone slot 4.99-5.29 cm. Midpoint about 3.42 cm.
     public static double topBallDistanceCm = 3.42;
     private boolean sensorsRead = false;   // cached values are meaningless before the first update()
+
+    // --- Intake ball counter (bot 1.5, added Dec 2) ---
+    // intakeColorSensor: REV Color Sensor V3 at the intake end of the transfer (Control Hub I2C bus 2). Optional.
+    // Each ball that arrives at it while the intake is on (the OpMode says so through setBallCountEnabled) adds one
+    // to the count; opening the gate (a volley) sets it to zero. Nothing is counted while the intake is off or
+    // reversing, and reversing does not lower the count.
+    // A ball is "at the sensor" when closer than intakeBallNearCm and gone when further than intakeBallFarCm; the gap
+    // between the two stops a ball sitting at the edge from being counted twice.
+    // Measured Dec 2 (4 balls fed one at a time, belt 1.0): clear reads 8.6-10.2 cm; a passing ball dips to
+    // 3.9-6.1 cm for 60-140 ms (3-7 loops), with edge readings up to 8.5 cm. With 7.0 / 8.2 the count went 1, 2, 3, 4
+    // and back to 0 at the volley. Balls fed touching each other have not been tested and may count as one.
+    public static double intakeBallNearCm = 7.0;
+    public static double intakeBallFarCm = 8.2;
+    public static int maxBallsInTransfer = 4;
+    private final RevColorSensorV3Device intakeSensor;
+    private boolean intakeBallPresent = false;
+    private int ballCount = 0;
+    private double intakeBallMinCm = Double.NaN;   // closest reading while the current ball is at the sensor
+    private int intakeBallStartPos = 0;            // belt position when the current ball arrived
+    private BooleanSupplier ballCountEnabled = () -> false;   // "the intake is running forward"
+
+    /** @param intakeOn true while the intake runs forward; balls are only counted then. */
+    public void setBallCountEnabled(BooleanSupplier intakeOn) {
+        this.ballCountEnabled = intakeOn;
+    }
     private static final double GAME_ELEMENT_DISTANCE_CM  = 5.0;
     private static final double GAME_ELEMENT_DISTANCE2_CM = 6.0;
 
@@ -153,7 +179,18 @@ public class TransferSubsystem extends Subsystem {
         RevColorSensorV3 top = hardwareMap.tryGet(RevColorSensorV3.class, "topTransferSensor");
         topSensor = (top == null) ? null : new RevColorSensorV3Device(top);
 
+        RevColorSensorV3 in = hardwareMap.tryGet(RevColorSensorV3.class, "intakeColorSensor");
+        intakeSensor = (in == null) ? null : new RevColorSensorV3Device(in);
+        if (in != null) {
+            // The SDK sets the sensor to take one distance measurement every 100 ms, and a passing ball is in front
+            // of it for only 60-140 ms. Measure every 6.25 ms instead, at the same 11-bit resolution, so every loop
+            // gets a fresh value.
+            in.write8(BroadcomColorSensor.Register.PS_MEAS_RATE,
+                    (BroadcomColorSensor.PSResolution.R11BIT.bVal << 3) | BroadcomColorSensor.PSMeasurementRate.R6_25ms.bVal);
+        }
+
         if (colorSensorFast400k) {
+            setBusSpeed400k(in);
             setBusSpeed400k(cs1);
             setBusSpeed400k(cs2);
             setBusSpeed400k(top);
@@ -184,6 +221,46 @@ public class TransferSubsystem extends Subsystem {
         I2cDeviceSynchSimple client = sensor.getDeviceClient();
         if (client instanceof LynxI2cDeviceSynch) {
             ((LynxI2cDeviceSynch) client).setBusSpeed(LynxI2cDeviceSynch.BusSpeed.FAST_400K);
+        }
+    }
+
+    /** Balls counted into the transfer since the gate last opened (0..maxBallsInTransfer). */
+    public int getBallCount() { return ballCount; }
+    public void resetBallCount() { ballCount = 0; }
+    public boolean isIntakeSensorConfigured() { return intakeSensor != null; }
+    public boolean isBallAtIntakeSensor() { return intakeBallPresent; }
+    /** Cached distance from intakeColorSensor in cm, or NaN if absent or not yet read. */
+    public double getIntakeSensorDistance() {
+        if (intakeSensor == null || !sensorsRead) return Double.NaN;
+        return intakeSensor.getDistanceCm();
+    }
+
+    /** Run once per loop from update(). Logs every arrival and departure under "BallCount". */
+    private void updateBallCount(double motorCmd, boolean gateOpen) {
+        if (intakeSensor == null) return;
+        double d = intakeSensor.getDistanceCm();
+        int pos = transferMotor.getCurrentPosition();
+        if (gateOpen && ballCount != 0) {
+            Log.d("BallCount", String.format("gate open: count %d -> 0", ballCount));
+            ballCount = 0;
+        }
+        if (!intakeBallPresent && d < intakeBallNearCm) {
+            intakeBallPresent = true;
+            intakeBallMinCm = d;
+            intakeBallStartPos = pos;
+            boolean intakeOn = ballCountEnabled.getAsBoolean();
+            boolean counted = intakeOn && !gateOpen && ballCount < maxBallsInTransfer;
+            if (counted) ballCount++;
+            Log.d("BallCount", String.format("ball arrived: %.2f cm, intake %s, belt %.2f, gate %s -> %s, count %d",
+                    d, intakeOn ? "on" : "off", motorCmd, gateOpen ? "open" : "closed",
+                    counted ? "counted" : "NOT counted", ballCount));
+        } else if (intakeBallPresent) {
+            if (d < intakeBallMinCm) intakeBallMinCm = d;
+            if (d > intakeBallFarCm) {
+                intakeBallPresent = false;
+                Log.d("BallCount", String.format("ball left: closest %.2f cm, now %.2f cm, belt moved %d ticks, count %d",
+                        intakeBallMinCm, d, Math.abs(pos - intakeBallStartPos), ballCount));
+            }
         }
     }
 
@@ -287,6 +364,7 @@ public class TransferSubsystem extends Subsystem {
         // reads the cached result.
         if (colorSensor1 != null) colorSensor1.update();
         if (colorSensor2 != null) colorSensor2.update();
+        if (intakeSensor != null) intakeSensor.update();
         sensorsRead = true;
 
         boolean increaseNow = bindingManager.checkBinding("increaseTransferPower");
@@ -338,6 +416,8 @@ public class TransferSubsystem extends Subsystem {
             transferMotor.setVelocity(0);
             transferMotor.setOpenLoopPower(motorCmd);
         }
+
+        updateBallCount(motorCmd, bindingManager.checkBinding("pollenGate"));
 
         boolean ballSeen = hasGameElement() || nudgeRequest.getAsBoolean();
         lastMode = manualRun ? Mode.FULL : (reverse ? Mode.REVERSE
