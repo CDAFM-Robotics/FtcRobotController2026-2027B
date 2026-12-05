@@ -30,13 +30,15 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *   right bumper    spin the flywheel up
  *   right trigger   shoot: the gate opens once the flywheel has held its target speed for gateSettleSec and stays
  *                   open until released
- *   dpad up / down  transfer belt power while spinning up or shooting, +/- transferPowerStep
+ *   dpad up / down  flywheel speed, +/- flywheelTrimStep (20 ticks/s) on top of the shot map, at every position
  *   dpad right/left transfer belt power while only intaking, +/- transferPowerStep
+ *   Triangle / Cross (Y / A)  transfer belt speed while spinning up or shooting, +/- transferPowerStep
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
  * The transfer runs at launchTransferPower whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at
- * intakeTransferPower while only the intake is running. They start at 0.7 (shooting) and 1.0 (intake) and are stepped with the gp2 dpad;
- * the stepped values stay until the robot app restarts (same fields as in Panels).
+ * intakeTransferPower while only the intake is running. They start at 0.75 (shooting) and 1.0 (intake). The intake one is
+ * stepped with gp2 dpad right/left, the shooting one with gp2 Triangle / Cross. Both stay until the robot app restarts
+ * (same fields as in Panels). With the gate open the shooting value is a fraction of TransferSubsystem.beltMaxVelocity.
  */
 @Configurable
 @TeleOp(name = "Whole Bot Test", group = "Testing")
@@ -48,7 +50,8 @@ public class WholeBotTest extends ModularOpMode {
     public static double intakeReverseSpeed = 0.4;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 0.7;   // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7)
+    public static double launchTransferPower = 0.75;  // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7; Dec 5: 0.75 = 1800 ticks/s with the gate open)
+    public static double flywheelTrimStep = 20;       // one gp2 dpad up/down press changes the flywheel speed by this many ticks/s
     public static double transferPowerStep = 0.05;    // one gp2 dpad press changes a transfer power by this much
 
     private LocalizerSubsystem localizerSubsystem;
@@ -72,7 +75,7 @@ public class WholeBotTest extends ModularOpMode {
         // Flywheel + aim + turret. The flywheel spins for gp2 RB, and for gp2 RT so a shot never waits on RB.
         shooterSubsystem = new ShooterSubsystem(hardwareMap, telemetry, localizerSubsystem, "pollenLauncherMotor",
                 "pollenLauncherServo", "frontRightDriveMotor", "pollenLauncherServoVoltage");
-        shooterSubsystem.setBindings(bindingManager, () -> gamepad2.right_bumper || shooting());
+        shooterSubsystem.setBindings(bindingManager, () -> spinRequested() || flywheelHolding());
         registerSubsystem(shooterSubsystem);
 
         intakeSubsystem = new IntakeSubsystem(
@@ -89,13 +92,14 @@ public class WholeBotTest extends ModularOpMode {
                 // Belt motor: while the intake runs, and for the whole time the flywheel is asked to spin (gp2 RB or
                 // RT) - so it is already feeding balls up to the closed gate during spin-up, and keeps running once
                 // the gate opens.
-                () -> shooterSubsystem.isSpinning() || intakeRunning(),
+                // (Not during the flywheel hold after RT is let go: the gate is shut then, so the belt stops.)
+                () -> spinRequested() || intakeRunning(),
                 this::gateOpen);                       // Pollen gate
         // The belt runs only on the rule above: no automatic nudge when a sensor sees a ball.
         transferSubsystem.setFeedHold(() -> true);
         // Belt power: launchTransferPower while the flywheel is spinning up or shooting, intakeTransferPower while only intaking.
         // The launcher wins when both are happening.
-        transferSubsystem.setFeedPower(() -> shooterSubsystem.isSpinning() ? launchTransferPower : intakeTransferPower);
+        transferSubsystem.setFeedPower(() -> spinRequested() ? launchTransferPower : intakeTransferPower);
         // Balls are counted into the transfer only while the intake runs forward.
         transferSubsystem.setBallCountEnabled(this::intakeRunning);
         registerSubsystem(transferSubsystem);
@@ -152,6 +156,22 @@ public class WholeBotTest extends ModularOpMode {
         return gamepad2.right_trigger > triggerThreshold;
     }
 
+    /** gp2 RB or RT held: the drivers are asking for the flywheel (and the belt) right now. */
+    private boolean spinRequested() {
+        return gamepad2.right_bumper || shooting();
+    }
+
+    // Flywheel hold (Dec 5): after gp2 RT is let go the flywheel stays at its target speed for this long, so a ball
+    // still on its way through gets full speed and a quick second pull of RT does not wait for a spin-up. Only the
+    // flywheel: the gate shuts and the belt stops the moment RT is released, as before. 0 = stop at once.
+    public static double flywheelHoldSec = 1.0;
+    private long lastShootingNs = 0;   // last loop gp2 RT was held; 0 = not since INIT
+
+    /** gp2 RT was let go less than flywheelHoldSec ago. */
+    private boolean flywheelHolding() {
+        return lastShootingNs != 0 && (System.nanoTime() - lastShootingNs) < (long) (flywheelHoldSec * 1e9);
+    }
+
     // Gate latch. The gate opens the first time the flywheel reaches its target speed while gp2 RT is held, and then
     // STAYS open until RT is released. (Until Nov 29 it followed "at speed" every loop: each ball slows the wheel for
     // a moment, so the gate shut after every shot and looked like it was closing at random.)
@@ -170,6 +190,7 @@ public class WholeBotTest extends ModularOpMode {
     /** Run once per loop, before the subsystems update. */
     private void updateGateLatch() {
         long now = System.nanoTime();
+        if (shooting()) lastShootingNs = now;
         if (!shooterSubsystem.isAtSpeed()) atSpeedSinceNs = 0;
         else if (atSpeedSinceNs == 0) atSpeedSinceNs = now;
         boolean settled = atSpeedSinceNs != 0 && (now - atSpeedSinceNs) >= (long) (gateSettleSec * 1e9);
@@ -212,11 +233,16 @@ public class WholeBotTest extends ModularOpMode {
         if (circleNow && !prevCircle) flowerMode = !flowerMode;
         prevCircle = circleNow;
 
-        // gp2 dpad: step the transfer belt power. Up/down = while launching, right/left = while only intaking.
-        if (gamepad2.dpadUpWasPressed())    launchTransferPower = stepTransferPower(launchTransferPower, +1);
-        if (gamepad2.dpadDownWasPressed())  launchTransferPower = stepTransferPower(launchTransferPower, -1);
+        // gp2 dpad up/down: flywheel speed, added to the shot map's speed everywhere until the OpMode stops.
+        // (Dec 5: these two used to step launchTransferPower; that moved to gp2 Triangle / Cross below.)
+        if (gamepad2.dpadUpWasPressed())    shooterSubsystem.setVelocityTrim(shooterSubsystem.getVelocityTrim() + flywheelTrimStep);
+        if (gamepad2.dpadDownWasPressed())  shooterSubsystem.setVelocityTrim(shooterSubsystem.getVelocityTrim() - flywheelTrimStep);
+        // gp2 dpad right/left: transfer belt power while only intaking.
         if (gamepad2.dpadRightWasPressed()) intakeTransferPower = stepTransferPower(intakeTransferPower, +1);
         if (gamepad2.dpadLeftWasPressed())  intakeTransferPower = stepTransferPower(intakeTransferPower, -1);
+        // gp2 Triangle / Cross (Y / A): transfer belt speed while spinning up or shooting.
+        if (gamepad2.yWasPressed()) launchTransferPower = stepTransferPower(launchTransferPower, +1);
+        if (gamepad2.aWasPressed()) launchTransferPower = stepTransferPower(launchTransferPower, -1);
 
         // gp1 Triangle / Y: restart the extender servos (signal off for a moment, then on again).
         boolean triangleNow = gamepad1.y;
@@ -242,10 +268,11 @@ public class WholeBotTest extends ModularOpMode {
         }
         telemetry.addData("Belt", "%.0f / %.0f ticks/s   power %.2f", transferSubsystem.getBeltVelocity(),
                 transferSubsystem.getBeltTargetVelocity(), transferSubsystem.getBeltPower());
-        telemetry.addData("Transfer power", "launching %.2f (gp2 dpad up/down)   intaking %.2f (gp2 dpad right/left)",
-                launchTransferPower, intakeTransferPower);
+        telemetry.addData("Flywheel adjust", "%+.0f ticks/s (gp2 dpad up/down)", shooterSubsystem.getVelocityTrim());
+        telemetry.addData("Transfer power", "launching %.2f = %.0f ticks/s (gp2 Triangle/Cross)   intaking %.2f (gp2 dpad right/left)",
+                launchTransferPower, launchTransferPower * TransferSubsystem.beltMaxVelocity, intakeTransferPower);
         telemetry.addLine("gp1: RT intake (init) | RB intake (retracted) | LB intake (extended) | Circle Flower pickup on/off | LT reverse | Triangle restart extender | hold Share: reset position");
-        telemetry.addLine("gp2: RB spin up | RT shoot | dpad up/down: launch transfer power | dpad right/left: intake transfer power");
+        telemetry.addLine("gp2: RB spin up | RT shoot | dpad up/down: flywheel speed +/-20 | Triangle/Cross: shooting transfer speed | dpad right/left: intake transfer power");
 
         LoopProfiler.mark("opmode");
         super.loop();

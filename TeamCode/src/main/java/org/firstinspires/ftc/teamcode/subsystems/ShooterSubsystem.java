@@ -43,6 +43,7 @@ public class ShooterSubsystem extends Subsystem {
     private BooleanSupplier spinUp = () -> false;
     private boolean wasInNoAimZone = false;
     private double manualVelocity = Double.NaN;   // NaN = use the map / table
+    private double velocityTrim = 0;              // ticks/s added to the map (or manual) speed; the drivers' adjustment
 
     /**
      * @param pose                   field pose + alliance (the LocalizerSubsystem in TeleOp)
@@ -57,7 +58,8 @@ public class ShooterSubsystem extends Subsystem {
         autoAim = new AutoAimSubsystem(pose);
         turret = new TurretSubsystem(hardwareMap, turretServoName,
                 new FusedTurretAngleSource(hardwareMap, turretEncoderMotorName, turretAxonSignalName));
-        launcher.setVelocitySource(() -> Double.isNaN(manualVelocity) ? autoAim.getPollenBaseVelocity() : manualVelocity);
+        // NaN (no pose, no manual speed) stays NaN, so the launcher still falls back to its own default.
+        launcher.setVelocitySource(() -> (Double.isNaN(manualVelocity) ? autoAim.getPollenBaseVelocity() : manualVelocity) + velocityTrim);
     }
 
     /** @param spinUp while true the flywheel runs at the table speed; while false it stops. */
@@ -68,6 +70,10 @@ public class ShooterSubsystem extends Subsystem {
 
     /** Run the flywheel at exactly this speed (ticks/s) instead of the map's; NaN goes back to the map. For tuning. */
     public void setManualVelocity(double ticksPerSec) { manualVelocity = ticksPerSec; }
+
+    /** Add this many ticks/s to the map (or manual) speed at every position; 0 = no adjustment. */
+    public void setVelocityTrim(double ticksPerSec) { velocityTrim = ticksPerSec; }
+    public double getVelocityTrim() { return velocityTrim; }
 
     // ---- Status ----
 
@@ -147,7 +153,8 @@ public class ShooterSubsystem extends Subsystem {
     public void addTelemetry(Telemetry telemetry) {
         autoAim.addTelemetry(telemetry);
         turret.addTelemetry(telemetry);
-        telemetry.addData("Flywheel", "%s  %.0f / %.0f%s", isSpinning() ? "ON" : "OFF",
-                getCurrentVelocity(), getTargetVelocity(), isAtSpeed() ? "  AT SPEED" : "");
+        telemetry.addData("Flywheel", "%s  %.0f / %.0f%s%s", isSpinning() ? "ON" : "OFF",
+                getCurrentVelocity(), getTargetVelocity(), isAtSpeed() ? "  AT SPEED" : "",
+                velocityTrim == 0 ? "" : String.format("   (map %+.0f)", velocityTrim));
     }
 }
