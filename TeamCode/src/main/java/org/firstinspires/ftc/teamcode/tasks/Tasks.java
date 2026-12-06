@@ -48,6 +48,11 @@ public class Tasks {
     // still swinging ~110 deg to the CELL. The launch now also waits for the turret, up to this long (covers a full
     // unwind, and the ~2.5 s the turret needs after INIT before it can home), then shoots anyway.
     private static final long TURRET_ON_TARGET_TIMEOUT_MS = 3000;
+    // Dec 5: the last ball of a feed often stops in the gap between the transfer and the flywheel until the closing gate
+    // knocks it into the wheel (it reaches the wheel 0.1-0.3 s after the gate is told to close). The launch used to stop
+    // the flywheel just before closing the gate, so that ball met a wheel already slowing down and left about 11 % slow.
+    // Now the gate closes first and the flywheel and transfer keep running this long before they stop.
+    private static final long LAST_BALL_SWEEP_MS = 400;
     private BooleanSupplier turretOnTarget = () -> true;   // no turret given: never wait
 
     /**
@@ -194,9 +199,10 @@ public class Tasks {
             ),
             autoGetOpenGateTask(),
             new SleepTask(1000),
+            autoGetCloseGateTask(),               // sweeps a stalled last ball into the wheel...
+            new SleepTask(LAST_BALL_SWEEP_MS),    // ...which is still at full speed while it gets there
             autoGetStopLauncherTask(),
-            autoGetStopLaunchTransferTask(),
-            autoGetCloseGateTask()
+            autoGetStopLaunchTransferTask()
         );
     }
 
