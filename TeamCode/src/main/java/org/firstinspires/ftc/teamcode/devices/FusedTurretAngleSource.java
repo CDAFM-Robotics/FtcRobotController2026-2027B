@@ -40,7 +40,12 @@ public class FusedTurretAngleSource implements TurretAngleSource {
     // and shook violently. The encoder is digital, immediate and 0.02 deg fine, so it carries all the motion; the
     // Axon only trims the absolute reference, and only while the turret is nearly still.
     public static double correctionStillDegPerLoop = 0.15;  // learn only while the encoder moves less than this per loop
-    public static double correctionAlpha = 0.01;            // fraction of the remaining gap taken per loop
+    // Fraction of the remaining gap taken per loop. Dec 6: 0 (was 0.01), i.e. the correction is switched off and the
+    // reported angle is the encoder angle alone. With it on, the turret twitched to the right every time the flywheel
+    // spooled up (the Axon's analog feedback shifts then, and the correction followed it); the drivers had been setting
+    // 0 in Panels before every run. Homing does not use this: the start-up home and setHome() still take the Axon's
+    // absolute angle directly, so the turret zero is found exactly as before.
+    public static double correctionAlpha = 0.0;
 
     private double correctionDeg = 0;
     private double lastCoarseDeg = Double.NaN;

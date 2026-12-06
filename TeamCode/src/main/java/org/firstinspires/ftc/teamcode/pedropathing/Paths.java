@@ -87,6 +87,11 @@ public class Paths {
         /** Back on the Garden side, already facing the near flower. */
         public static final Pose NEAR = redPoseFactory.of(36, 12, NEAR_FLOWER_HEADING);
         public static final Pose NEAR_FLOWER = redPoseFactory.of(12, 48, NEAR_FLOWER_HEADING);
+        /** Park pose. The red LOADING ZONE (the only park zone; manual TU12, section 9.3, figures 9-2 and 9-3) is
+         *  x 0-11 against the red wall, y 94.3-117.9 (the 5th tile row from the audience wall); a robot parks by being
+         *  at least partly inside it. Its halves meet at y 106.1. Garden programs take the BOTTOM half (y 94.3-106.1)
+         *  and Flower programs the top half, so two robots fit. At y = 94 the 18 in robot covers y 85-103: 8.7 in
+         *  deep into the bottom half and 3.1 in short of the top half. */
         public static final Pose PARK = redPoseFactory.of(12, 94, 90);
 
         // Control point of gardenPickup(): straight above the pickup spot, so the robot swings out to about y = 24
@@ -182,6 +187,38 @@ public class Paths {
         }
     }
     public static class RedFlowerPaths {
+
+        // --- "Red Flower" program (Dec 6): wait, shoot from the start, turn round into the far flower, pick up
+        //     and shoot there, park in the top half of the loading zone. It uses the far flower control point from
+        //     RedGardenPaths, but its own start, flower spot and park path. ---
+
+        /** Start: the middle of the third column of tiles (x = 58.96), facing 90, directly toward the far wall
+         *  (y = 141.5), with the robot's front against it. (Dec 6: was the second column, x = 35.375, then facing -90
+         *  with the back against the wall.) */
+        public static final Pose WAIT_START = redPoseFactory.of(58.96, 132.5, 90);
+
+        /** This program's own far flower pickup spot: 1 in further into the flower than RedGardenPaths.FAR_FLOWER
+         *  (y 125.5). Dec 6: the pickup missed 2 of the 4 Pollen, so it drives in further. */
+        public static final Pose WAIT_FAR_FLOWER = redPoseFactory.of(48, 126.5, 90);
+
+        /** From WAIT_START into the far flower, facing 90 the whole way (no turn): the robot backs off the wall,
+         *  dips to about y = 115 as it slides across, then drives the last 8 in straight into the flower, intake
+         *  first. */
+        public static Path waitStartToFarFlower() {
+            return curve(WAIT_START, RedGardenPaths.farFlowerControl, WAIT_FAR_FLOWER)
+                    .constant(WAIT_FAR_FLOWER);
+        }
+
+        // Control point of farFlowerToFlowerPark(): straight below the flower, so the robot backs out in -y first.
+        private static final Pose flowerParkControl = redPoseFactory.of(48, 108, 0);
+
+        /** From the far flower to the Flower-side park pose (the top half of the loading zone): backs straight out of
+         *  the flower, then curves across to the red wall, turning from 90 to the park pose's heading. */
+        public static Path farFlowerToFlowerPark() {
+            return curve(WAIT_FAR_FLOWER, flowerParkControl, POSE_PARK_RED_FLOWER)
+                    .linear(WAIT_FAR_FLOWER, POSE_PARK_RED_FLOWER);
+        }
+
         
         private final Pose pickupRedFlowerControl1 = redPoseFactory.of(47, 117.5, 0);
         private final Pose redFlowerToShootControl1 = redPoseFactory.of(47, 117.5, 0);

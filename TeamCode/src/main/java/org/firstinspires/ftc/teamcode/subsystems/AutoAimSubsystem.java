@@ -88,8 +88,13 @@ public class AutoAimSubsystem extends Subsystem {
             {-12.91, 33.68, 1200 },   // 36.1  74.2, 23.8  field-centre side, close
             // Dec 6, not a measured row: the Red Garden auto's far flower shot spot (robot 48, 125.5 facing 90, far
             // CELL). The shot there was too strong, so this row sets that spot 30 ticks/s lower than the table gave:
-            // 1293 -> 1264 ticks/s after the scale and offset below.
-            { 13.09, 33.25, 1196 },
+            // 1293 -> 1264 ticks/s after the scale and offset below. Later the same day: 15 ticks/s harder again,
+            // 1279 ticks/s (row 1196 -> 1210).
+            { 13.09, 33.25, 1210 },
+            // Dec 6, not a measured row: the Red Flower auto's start spot (robot 58.96, 132.5 facing 90, far CELL). The
+            // shot there was a little too strong, so this row sets that spot 30 ticks/s lower than the table gave:
+            // 1290 -> 1260 ticks/s after the scale and offset below.
+            { 2.13, 40.25, 1193 },
     };
     private static final ShotVelocityMap shotMap = new ShotVelocityMap(SHOT_MAP_POINTS);
     // Every shot-map speed is multiplied by this (Dec 5: 1.09, the drivers' request after shooting that day; the rows
