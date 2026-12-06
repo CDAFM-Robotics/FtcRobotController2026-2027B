@@ -8,14 +8,15 @@ import com.cdarobotics.cdalib.tasks.SequentialTask;
 import com.pedropathing.follower.Follower;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
+import org.firstinspires.ftc.teamcode.devices.FusedTurretAngleSource;
 import org.firstinspires.ftc.teamcode.pedropathing.Constants;
 import org.firstinspires.ftc.teamcode.pedropathing.Paths;
 import org.firstinspires.ftc.teamcode.subsystems.AutoAimSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.FollowerPoseSource;
-import org.firstinspires.ftc.teamcode.subsystems.AutoTurretAimSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
+import org.firstinspires.ftc.teamcode.subsystems.TurretSubsystem;
 import org.firstinspires.ftc.teamcode.tasks.Tasks;
 import org.firstinspires.ftc.teamcode.util.PoseStorage;
 import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
@@ -31,6 +32,8 @@ public class BlueGardenPushAutonomous extends ModularOpMode {
     private TransferSubsystem transferSubsystem;
     private LauncherSubsystem launcherSubsystem;
     private Tasks tasks;
+    private AutoAimSubsystem autoAimSubsystem;
+    private TurretSubsystem turretSubsystem;
 
     @Override
     protected void preload() {
@@ -52,10 +55,14 @@ public class BlueGardenPushAutonomous extends ModularOpMode {
         registerSubsystem(intakeSubsystem);
         registerSubsystem(transferSubsystem);
         registerSubsystem(launcherSubsystem);
-        // Turret follows our CELL for the whole run (from Start, once homed).
-        AutoTurretAimSubsystem turretAim = new AutoTurretAimSubsystem(hardwareMap, telemetry, new FollowerPoseSource(follower, Alliance.BLUE));
-        registerSubsystem(turretAim);
-        tasks.setTurretOnTarget(turretAim::isOnTarget);   // shots wait for the turret
+        // Turret: the same two subsystems, built and registered the same way as in Competition TeleOp, and driven by
+        // the same updateTurret() below. The only difference is where the pose comes from (the Follower).
+        autoAimSubsystem = new AutoAimSubsystem(new FollowerPoseSource(follower, Alliance.BLUE));
+        registerSubsystem(autoAimSubsystem);
+        turretSubsystem = new TurretSubsystem(hardwareMap, "pollenLauncherServo",
+                new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage"));
+        registerSubsystem(turretSubsystem);
+        tasks.setTurretOnTarget(turretSubsystem::isOnTarget);   // shots wait for the turret
 
         taskMaster.addTask(
             new SequentialTask(
@@ -68,9 +75,24 @@ public class BlueGardenPushAutonomous extends ModularOpMode {
         );
     }
 
+    /** Turret commands for this loop, copied from Competition TeleOp (no gamepad trim / re-home). */
+    private void updateTurret() {
+        if (turretSubsystem.isHomed() && autoAimSubsystem.isAvailable()) {
+            turretSubsystem.setAimDeg(autoAimSubsystem.getTurretTargetDeg());   // unwinds when it must
+        } else if (turretSubsystem.isHomed()) {
+            turretSubsystem.setTargetDeg(TurretSubsystem.homeAngleDeg);
+        }
+    }
+
+    private void addTurretTelemetry() {
+        autoAimSubsystem.addTelemetry(telemetry);
+        turretSubsystem.addTelemetry(telemetry);
+    }
+
     @Override
     public void init_loop() {
         super.init_loop();
+        addTurretTelemetry();
         follower.update();
     }
 
@@ -82,7 +104,9 @@ public class BlueGardenPushAutonomous extends ModularOpMode {
 
     @Override
     public void loop() {
+        updateTurret();
         super.loop();
+        addTurretTelemetry();
         follower.update();
         PoseStorage.saveFromAutonomous(follower.pose(), Alliance.BLUE);   // TeleOp picks this up at INIT
     }
