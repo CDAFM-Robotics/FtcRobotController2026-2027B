@@ -86,11 +86,19 @@ public class AutoAimSubsystem extends Subsystem {
             {  9.55, 35.43, 1220 },   // 36.7  51.9, 21.9  straight on, close
             {-20.37, 51.06, 1320 },   // 55.0  81.9,  6.2  field-centre side, far
             {-12.91, 33.68, 1200 },   // 36.1  74.2, 23.8  field-centre side, close
+            // Dec 6, not a measured row: the Red Garden auto's far flower shot spot (robot 48, 125.5 facing 90, far
+            // CELL). The shot there was too strong, so this row sets that spot 30 ticks/s lower than the table gave:
+            // 1293 -> 1264 ticks/s after the scale and offset below.
+            { 13.09, 33.25, 1196 },
     };
     private static final ShotVelocityMap shotMap = new ShotVelocityMap(SHOT_MAP_POINTS);
     // Every shot-map speed is multiplied by this (Dec 5: 1.09, the drivers' request after shooting that day; the rows
     // above stay as measured on Dec 1). 1.0 = the map as measured. Example: 1260 -> 1373 ticks/s. Change it in Panels.
     public static double shotMapScale = 1.09;
+    // Global adjustment in ticks/s, added to every shot-map speed after the scale: speed = map * shotMapScale +
+    // shotMapOffset. Use it to move the whole table up or down by a set amount after tuning. (Dec 5: -40.)
+    // Example: 1260 * 1.09 - 40 = 1333 ticks/s. Change it in Panels.
+    public static double shotMapOffset = -40;
 
     // Fallback while SHOT_MAP_POINTS is empty:
     // Distance (in) -> velocity (ticks/s) table, 5 points, flat past the ends. Edit live in Panels.
@@ -207,7 +215,7 @@ public class AutoAimSubsystem extends Subsystem {
      */
     public double getPollenBaseVelocity() {
         if (!isAvailable()) return Double.NaN;
-        if (!shotMap.isEmpty()) return shotMapScale * shotMap.velocityAt(getShotDx(), getShotDy());
+        if (!shotMap.isEmpty()) return shotMapScale * shotMap.velocityAt(getShotDx(), getShotDy()) + shotMapOffset;
         return interpolate(getPollenDistance(), pollenVel1, pollenVel2, pollenVel3, pollenVel4, pollenVel5);
     }
 

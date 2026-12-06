@@ -25,8 +25,8 @@ public class IntakeSubsystem extends Subsystem {
     // A goBILDA Speed servo ("wedgeServo", Control Hub servo port 5) swings a bar down to push Pollen out of the
     // Flower so the intake can pick them up. Optional: if the servo is not in the configuration, Flower pickup does
     // nothing and the rest of the intake works as before. Higher position = further down.
-    public static final double POSITION_SERVO_WEDGE_UP = 0.03;   // measured Nov 28 with Flower Bar Servo Test (was 0.15, which left the bar down)
-    public static final double POSITION_SERVO_WEDGE_DOWN = 0.5;   // measured Nov 14 on bot 1.0; checked on bot 1.5 Dec 2, still right
+    public static final double POSITION_SERVO_WEDGE_UP = 0.045;   // measured Nov 28 with Flower Bar Servo Test (was 0.15, which left the bar down)
+    public static final double POSITION_SERVO_WEDGE_DOWN = 0.47;   // measured Nov 14 on bot 1.0; checked on bot 1.5 Dec 2, still right
     public static int wedgeMoveMs = 400;    // down -> up travel; extender stays in this long after a raise
     public static double flowerIntakePower = 1.0;    // intake power while the bar is down (0.75 felt slow, Nov 14)
     public static double flowerIntakeStopDelaySec = 0.5; // intake keeps running this long after the raise starts
@@ -265,10 +265,12 @@ public class IntakeSubsystem extends Subsystem {
         boolean flowerWanted = bindingManager.checkBinding("flowerPickup");
         if (flowerWanted && !wedgeDown && wedgeServo != null && isRetracted()) {
             wedgeDown = true;
+            android.util.Log.d("FlowerBar", "t_ms=" + (System.nanoTime() / 1_000_000L) + " bar DOWN, servo -> " + POSITION_SERVO_WEDGE_DOWN);
         } else if (!flowerWanted && wedgeDown) {
             wedgeDown = false;
             flowerRaisedOnce = true;
             sinceFlowerRaise.reset();
+            android.util.Log.d("FlowerBar", "t_ms=" + (System.nanoTime() / 1_000_000L) + " bar UP, servo -> " + POSITION_SERVO_WEDGE_UP);
         }
 
             wedgeServo.setPosition(wedgeDown ? POSITION_SERVO_WEDGE_DOWN : POSITION_SERVO_WEDGE_UP);
