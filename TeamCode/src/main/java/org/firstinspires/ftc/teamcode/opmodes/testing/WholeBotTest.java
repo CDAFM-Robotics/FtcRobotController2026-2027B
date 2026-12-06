@@ -36,7 +36,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
  * The transfer runs at launchTransferPower whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at
- * intakeTransferPower while only the intake is running. They start at 0.75 (shooting) and 1.0 (intake). The intake one is
+ * intakeTransferPower while only the intake is running. They start at 0.80 (shooting) and 1.0 (intake). The intake one is
  * stepped with gp2 dpad right/left, the shooting one with gp2 Triangle / Cross. Both stay until the robot app restarts
  * (same fields as in Panels). With the gate open the shooting value is a fraction of TransferSubsystem.beltMaxVelocity.
  */
@@ -50,7 +50,7 @@ public class WholeBotTest extends ModularOpMode {
     public static double intakeReverseSpeed = 0.4;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 0.75;  // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7; Dec 5: 0.75 = 1800 ticks/s with the gate open)
+    public static double launchTransferPower = 0.80;  // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7; Dec 5: 0.75, then 0.80 = 1920 ticks/s with the gate open: fewer last-ball stalls, same wheel sag)
     public static double flywheelTrimStep = 20;       // one gp2 dpad up/down press changes the flywheel speed by this many ticks/s
     public static double transferPowerStep = 0.05;    // one gp2 dpad press changes a transfer power by this much
 
@@ -207,7 +207,63 @@ public class WholeBotTest extends ModularOpMode {
 
     /** The gate opens once the flywheel has held its target speed for gateSettleSec, and stays open while gp2 RT is held. */
     private boolean gateOpen() {
-        return gateLatched;
+        return gateLatched && !gateSweeping;
+    }
+
+    // Gate sweep (Dec 5 2026). The last ball of a feed has nothing behind it to push it across the gap between the
+    // transfer and the flywheel, and often stops there until the gate closes and knocks it into the wheel (in the
+    // Dec 5 bench videos that took 1-3.5 s, waiting for the driver to let go of RT). So once per RT pull, when feeding
+    // has clearly stopped, the gate closes by itself for a moment and re-opens if RT is still held. "Feeding has
+    // stopped" = the transfer has turned gateSweepMinBeltTicks since the gate opened (a ball needs about 100) AND the
+    // wheel has been at speed for gateSweepQuietSec without a break since then. It does not try to tell whether a
+    // ball is really stuck: with nothing there the sweep does nothing.
+    // To switch it off: set gateSweepEnabled = false here and deploy (or untick it in Panels for a quick try).
+    public static boolean gateSweepEnabled = true;
+    public static double gateSweepMinBeltTicks = 700;
+    public static double gateSweepQuietSec = 0.15;
+    public static double gateSweepHoldSec = 0.25;   // how long the gate stays closed for the sweep
+    private boolean gateSweeping = false;
+    private boolean gateSweepDone = false;   // one sweep per RT pull
+    private boolean gateWasLatched = false;
+    private int gateOpenBeltPos = 0;         // transfer encoder when the gate opened
+    private long gateSweepUntilNs = 0;
+    private long gateQuietSinceNs = 0;       // wheel at speed since, counted from the gate opening; 0 = not at speed
+    private int gateSweeps = 0;
+
+    /** Run once per loop, after updateGateLatch(). */
+    private void updateGateSweep() {
+        long now = System.nanoTime();
+        if (!gateLatched) {
+            gateWasLatched = false;
+            gateSweeping = false;
+            gateSweepDone = false;
+            gateQuietSinceNs = 0;
+            return;
+        }
+        if (!gateWasLatched) {
+            gateWasLatched = true;
+            gateOpenBeltPos = transferSubsystem.getMotorPosition();
+        }
+        if (gateSweeping) {
+            if (now >= gateSweepUntilNs) {
+                gateSweeping = false;
+                com.qualcomm.robotcore.util.RobotLog.dd("GateSweep", "end: gate re-opens");
+            }
+            return;
+        }
+        if (!shooterSubsystem.isAtSpeed()) gateQuietSinceNs = 0;
+        else if (gateQuietSinceNs == 0) gateQuietSinceNs = now;
+        if (!gateSweepEnabled || gateSweepDone) return;
+        int beltTicks = Math.abs(transferSubsystem.getMotorPosition() - gateOpenBeltPos);
+        boolean quiet = gateQuietSinceNs != 0 && (now - gateQuietSinceNs) >= (long) (gateSweepQuietSec * 1e9);
+        if (quiet && beltTicks >= gateSweepMinBeltTicks) {
+            gateSweeping = true;
+            gateSweepDone = true;
+            gateSweepUntilNs = now + (long) (gateSweepHoldSec * 1e9);
+            gateSweeps++;
+            com.qualcomm.robotcore.util.RobotLog.dd("GateSweep", "start: belt_ticks=%d wheel=%.0f hold_ms=%.0f",
+                    beltTicks, shooterSubsystem.getCurrentVelocity(), gateSweepHoldSec * 1000);
+        }
     }
 
     /** One dpad step of a transfer power, kept within 0..1 and rounded so repeated steps do not drift. */
@@ -227,6 +283,8 @@ public class WholeBotTest extends ModularOpMode {
     public void loop() {
         LoopProfiler.begin();
         updateGateLatch();
+        updateGateSweep();
+        telemetry.addData("Gate sweep", "%s   sweeps %d", gateSweepEnabled ? "ON" : "off", gateSweeps);
 
         // gp1 Circle / B: toggle Flower pickup on each press.
         boolean circleNow = gamepad1.b;
@@ -252,7 +310,7 @@ public class WholeBotTest extends ModularOpMode {
         localizerSubsystem.addTelemetry(telemetry);
         shooterSubsystem.addTelemetry(telemetry);
         telemetry.addData("Gate", gateOpen() ? "OPEN"
-                : (shooting() ? "waiting for flywheel" : "closed"));
+                : (gateSweeping ? "SWEEP" : (shooting() ? "waiting for flywheel" : "closed")));
         telemetry.addData("Intake", "%s   extender %s   Flower bar %s",
                 intakeReversing() ? "REVERSE" : (intakeRunning() ? "RUNNING" : "off"),
                 extenderOut() ? "OUT" : (extenderInit() ? "init" : "retracted"),
