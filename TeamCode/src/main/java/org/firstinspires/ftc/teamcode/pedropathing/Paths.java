@@ -7,6 +7,7 @@ import static com.pedropathing.api.Paths.path;
 import com.pedropathing.api.PoseFactory;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
+import com.pedropathing.paths.interpolator.Interpolator;
 
 public class Paths {
 
@@ -161,20 +162,22 @@ public class Paths {
         private static final double FAR_FLOWER_HEADING = 90;   // Dec 5: was -14.04 (from 36, 128)
         private static final double NEAR_FLOWER_HEADING = Math.toDegrees(Math.atan2(48 - 12, 12 - 36));     // 123.69
 
-        /** One tile from the Garden corner, facing the red wall (the Garden). */
-        public static final Pose START = redPoseFactory.of(36, 9, 180);
-        /** Garden pickup spot (Dec 5: replaces the drive-into-the-wall-and-twist pickup at 11, 9): on the +y side of
-         *  the balls in the Garden corner, facing the audience wall (-90), so the intake is extended down onto them
-         *  from here. The intake extends about 3 in, so y = 13 puts the robot's front 4 in off the audience wall and
-         *  the tip of the extended intake about 1 in off it. (Dec 5: at y = 12 the intake ran into the wall, the
-         *  extender servos shut themselves off and it never retracted.) x = 9.25 puts the robot's side 0.25 in
-         *  off the red wall. */
-        public static final Pose WALL = redPoseFactory.of(9.25, 13, -90);
-        /** Far side of the field (shoot spot), facing 90 deg. Dec 5: moved 24 in to the robot's left (toward the red
-         *  wall), from 48, 119.7 to 24, 119.7; that puts the launcher 46 in from the far CELL (it was 30 in). It is
-         *  no longer straight short of FAR_FLOWER: pickupFarFlower() now runs diagonally from here. */
-        public static final Pose FAR = redPoseFactory.of(24, 119.7, FAR_FLOWER_HEADING);
-        public static final Pose FAR_FLOWER = redPoseFactory.of(48, 125, FAR_FLOWER_HEADING);
+        /** One tile from the Garden corner, facing forward: 90 deg, away from the audience wall, which the robot's
+         *  back is against. (Dec 5: was 180, facing the red wall.) */
+        public static final Pose START = redPoseFactory.of(36, 9, 90);
+        /** Garden pickup spot: on the +y side of the balls in the Garden corner, with the intake extended down onto
+         *  them from here. Dec 6: approached at an angle, facing -97.5 (7.5 deg past straight-down, nose toward the
+         *  red wall) so one side of the intake reaches the balls first; it was -90 at x = 9.25, then -105.
+         *  Turned 7.5 deg, the robot's front corner (plus the 3 in of extended intake) reaches 10.5 in toward the red
+         *  wall, so x = 13 leaves that corner about 2.5 in off it. The middle of the intake mouth ends up at about
+         *  x 11.4, y 2.1 (it was x 9.25, y 2 when straight). */
+        public static final Pose WALL = redPoseFactory.of(13, 14, -97.5);
+        /** Far side of the field (shoot spot) at 24, 119.7, facing -90 (toward the audience wall), the same heading
+         *  as the Garden pickup spot, so the robot does not turn on the way here. (Dec 5: was 90; turret aim from
+         *  here is now about +41 deg.) FAR_FLOWER is not straight ahead of it: pickupFarFlower() curves across,
+         *  turns to 90 and then drives in. */
+        public static final Pose FAR = redPoseFactory.of(24, 121.7, -90);   // Dec 6: 2 in further +y (y was 119.7)
+        public static final Pose FAR_FLOWER = redPoseFactory.of(48, 125.5, FAR_FLOWER_HEADING);   // Dec 6: 1.5 in forward, into the flower (y was 124; 125 before that)
         /** Back on the Garden side, already facing the near flower. */
         public static final Pose NEAR = redPoseFactory.of(36, 12, NEAR_FLOWER_HEADING);
         public static final Pose NEAR_FLOWER = redPoseFactory.of(12, 48, NEAR_FLOWER_HEADING);
@@ -182,14 +185,23 @@ public class Paths {
 
         // Control point of gardenPickup(): straight above the pickup spot, so the robot swings out to about y = 24
         // and comes down onto the spot travelling in -y, toward the balls.
-        private static final Pose gardenPickupControl = redPoseFactory.of(9.25, 32, 0);
+        private static final Pose gardenPickupControl = redPoseFactory.of(13, 32, 0);
 
-        /** The Garden pickup: a curve from START round to the +y side of the balls, turning from 180 to -90 (toward
-         *  the audience wall) on the way. The turn is finished by 70 % of the path, while the robot is still about
-         *  2.5 in further from the red wall, so it comes down the wall square and no corner swings into it. The
-         *  intake is extended only after the robot gets there. */
+        /** The Garden pickup: a curve from START round to the +y side of the balls, coming down onto the spot moving
+         *  straight in -y. The robot starts facing 90 and ends facing -97.5, turning to its RIGHT, through 0 (facing
+         *  the field centre): that way the goal never passes behind the turret's +/-180 stop, and the intake swings
+         *  round on the open side, away from the red wall. Heading by fraction of the path:
+         *    0 - 10 %   holds 90 while the robot's back comes off the audience wall
+         *    10 - 40 %  90 -> 0
+         *    40 - 70 %  0 -> -97.5
+         *    70 - 100 % holds -97.5 while it slides straight down in -y onto the balls. */
         public static Path gardenPickup() {
-            return curve(START, gardenPickupControl, WALL).linear(START, WALL, 0.7);
+            final double up = Math.toRadians(90), across = 0, tilted = WALL.heading();
+            return curve(START, gardenPickupControl, WALL).heading(Interpolator.piecewise()
+                    .until(0.1, Interpolator.constant(up))
+                    .until(0.4, Interpolator.linear(up, across))
+                    .until(0.7, Interpolator.linear(across, tilted))
+                    .until(1, Interpolator.constant(tilted)));
         }
 
         // Control point of wallToFar(): pulls the path toward the red wall so the robot runs up the field at x of
@@ -202,12 +214,33 @@ public class Paths {
             return curve(WALL, wallToFarControl, FAR).linear(WALL, FAR);
         }
 
+        // Control point of pickupFarFlower() and farFlowerToFar(): straight below the flower pickup point, so the
+        // robot first slides across to x = 48 (dipping to about y = 111) and then drives the last 9 in or so straight
+        // in +y, intake first, into the flower. The straight line it replaces (Dec 5) went from (24, 119.7) to
+        // (48, 124) almost sideways and would have reached the flower side-on.
+        private static final Pose farFlowerControl = redPoseFactory.of(48, 102, 0);
+
+        // FAR faces -90 and the flower needs 90: a half turn, so the direction is spelled out. The robot turns to its
+        // LEFT, through 0 (facing the field centre); that way the far CELL never passes behind the turret's stop
+        // (turret aim goes about +41 -> -158 without unwinding).
+        private static final double FACING_DOWN = Math.toRadians(-90), FACING_ACROSS = 0, FACING_UP = Math.toRadians(90);
+
+        /** From the far shoot pose into the far flower: across while turning from -90 to 90 (done by 70 % of the
+         *  path), then straight in, intake first. */
         public static Path pickupFarFlower() {
-            return line(FAR, FAR_FLOWER).constant(FAR);
+            return curve(FAR, farFlowerControl, FAR_FLOWER).heading(Interpolator.piecewise()
+                    .until(0.35, Interpolator.linear(FACING_DOWN, FACING_ACROSS))
+                    .until(0.7, Interpolator.linear(FACING_ACROSS, FACING_UP))
+                    .until(1, Interpolator.constant(FACING_UP)));
         }
 
+        /** Back out of the far flower to the far shoot pose: the same curve reversed. Backs straight out at 90 for
+         *  the first 30 %, then turns back to -90 the same way round. */
         public static Path farFlowerToFar() {
-            return line(FAR_FLOWER, FAR).constant(FAR);
+            return curve(FAR_FLOWER, farFlowerControl, FAR).heading(Interpolator.piecewise()
+                    .until(0.3, Interpolator.constant(FACING_UP))
+                    .until(0.65, Interpolator.linear(FACING_UP, FACING_ACROSS))
+                    .until(1, Interpolator.linear(FACING_ACROSS, FACING_DOWN)));
         }
 
         /** Back across the field to the Garden side. */
@@ -225,12 +258,21 @@ public class Paths {
 
         /** Short on time: straight from the far side to the parking zone, skipping the near flower. */
         public static Path farToPark() {
-            return line(FAR, PARK).linear(FAR, PARK);
+            // -90 -> 90 is a half turn: go through 0 (facing the field centre), like the flower paths.
+            return line(FAR, PARK).heading(Interpolator.piecewise()
+                    .until(0.5, Interpolator.linear(FACING_DOWN, FACING_ACROSS))
+                    .until(1, Interpolator.linear(FACING_ACROSS, FACING_UP)));
         }
 
         /** To the parking zone after the near flower. */
         public static Path nearToPark() {
             return line(NEAR, PARK).linear(NEAR, PARK);
+        }
+
+        /** Dec 6: from the far flower (after shooting there) to the parking zone. Backs straight out of the flower in
+         *  -y first (same control point as the way in), then curves across to PARK, facing 90 the whole way. */
+        public static Path farFlowerToPark() {
+            return curve(FAR_FLOWER, farFlowerControl, PARK).constant(PARK);
         }
     }
     public static class RedFlowerPaths {

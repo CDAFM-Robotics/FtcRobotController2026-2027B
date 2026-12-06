@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.tasks;
 
 import com.cdarobotics.cdalib.bindings.BindingManager;
+import com.cdarobotics.cdalib.tasks.FollowPathTask;
 import com.cdarobotics.cdalib.tasks.InstantTask;
 import com.cdarobotics.cdalib.tasks.NullTask;
 import com.cdarobotics.cdalib.tasks.ParallelTask;
@@ -10,6 +11,7 @@ import com.cdarobotics.cdalib.tasks.SleepTask;
 import com.cdarobotics.cdalib.tasks.Task;
 import com.cdarobotics.cdalib.tasks.WaitUntilTask;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.paths.Path;
 
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
@@ -27,33 +29,20 @@ public class Tasks {
 
     private double intakeSpeed;
     private boolean intakeExtend;
-    private boolean pollenBarDown;   // the Flower bar (wedgeServo): the same request as TeleOp's Flower pickup
+    private boolean pollenBarDown;
 
-    private boolean intakeBeltActive;   // belt on for intaking, at transferMotorPower (1.0)
-    private boolean launchBeltActive;   // belt on for launching, at launchFeedPower (0.75); wins if both are on
+    private boolean intakeBeltActive;
+    private boolean launchBeltActive;
     private boolean gateOpen;
 
     private boolean launcherActive;
-    // Set by autoGetSpinUpLauncherTask(double): the launcher runs at exactly this speed (ticks/s) instead of the
-    // automatic one. NaN = automatic (the pollenBaseVelocity source given to the constructor).
     private double fixedLauncherVelocity = Double.NaN;
 
-    // How close the wheel must sit to its target before we feed (ticks/s). Hub velocity arrives in ~20 ticks/s
-    // steps and the flywheel PID settles with a little steady-state error, so we wait for "at speed", not an exact match.
     private static final double LAUNCHER_AT_SPEED_TOLERANCE = 30;
-    // Give up waiting for "at speed" after this long and shoot anyway, so a wheel that never gets there (loose motor or
-    // encoder cable, jammed ball) can't stall the auto before it parks. Normal spin-up from 0 takes ~1 s.
     private static final long LAUNCHER_SPIN_UP_TIMEOUT_MS = 3000;
-    // Dec 1: the first Red Garden shot left 1.4 s after Start, as soon as the wheel was at speed, while the turret was
-    // still swinging ~110 deg to the CELL. The launch now also waits for the turret, up to this long (covers a full
-    // unwind, and the ~2.5 s the turret needs after INIT before it can home), then shoots anyway.
     private static final long TURRET_ON_TARGET_TIMEOUT_MS = 3000;
-    // Dec 5: the last ball of a feed often stops in the gap between the transfer and the flywheel until the closing gate
-    // knocks it into the wheel (it reaches the wheel 0.1-0.3 s after the gate is told to close). The launch used to stop
-    // the flywheel just before closing the gate, so that ball met a wheel already slowing down and left about 11 % slow.
-    // Now the gate closes first and the flywheel and transfer keep running this long before they stop.
     private static final long LAST_BALL_SWEEP_MS = 400;
-    private BooleanSupplier turretOnTarget = () -> true;   // no turret given: never wait
+    private BooleanSupplier turretOnTarget = () -> true;
 
     /**
      * @param pollenBaseVelocity base Pollen target (ticks/s), e.g. AutoAimSubsystem::getPollenBaseVelocity. Return NaN
@@ -113,7 +102,7 @@ public class Tasks {
         );
     }
 
-    /** Transfer belt on for launching: TransferSubsystem.launchFeedPower (0.75; 1800 ticks/s once the gate is open). */
+    /** Transfer belt on for launching: TransferSubsystem.launchFeedPower (0.65; 1560 ticks/s once the gate is open). */
     public Task autoGetStartLaunchTransferTask() {
         return new InstantTask(
             () -> launchBeltActive = true
@@ -252,5 +241,121 @@ public class Tasks {
         return new InstantTask(
             () -> pollenBarDown = false
         );
+    }
+
+    // How long after the drive back starts the Pollen bar is raised in autoGetFlowerIntakeTask().
+    private static final long FLOWER_BAR_UP_DELAY_MS = 500;
+
+    /**
+     * A whole Garden pickup (the sequence from Red Garden, Dec 5):
+     *   1. drive up with the intake on, the intake belt on and the intake extended (the gate closes);
+     *   2. wait there;
+     *   3. retract and drive back, with the intake and belt still running (both at full power) for the first part
+     *      of the way.
+     *
+     * @param driveUp              path to the balls
+     * @param driveBack            path away from them (e.g. to the shoot pose)
+     * @param driveUpTimeoutMs     give up on the drive up after this long (robot stuck) and carry on
+     * @param waitMs               how long to stay at the end of the drive up, intake extended and running
+     * @param intakeOnDriveBackMs  how long the intake and belt keep running after the drive back starts
+     * @param duringDriveBack      optional: more tasks started together with the drive back, e.g. a flywheel pre-spin
+     */
+    public Task autoGetGardenIntakeTask(Path driveUp, Path driveBack, long driveUpTimeoutMs, long waitMs,
+                                        long intakeOnDriveBackMs, Task... duringDriveBack) {
+        return new SequentialTask(
+            new ParallelTask(
+                new FollowPathTask(follower, driveUp)
+                        .raceWith(new SleepTask(driveUpTimeoutMs)),
+                autoGetStartIntakeTask(),
+                autoGetStartIntakeTransferTask(),
+                autoGetExtendIntakeTask()
+            ),
+            new SleepTask(waitMs),
+            new ParallelTask(withExtras(duringDriveBack,
+                autoGetRetractIntakeTask(),
+                new FollowPathTask(follower, driveBack),
+                new SequentialTask(
+                    new SleepTask(intakeOnDriveBackMs),
+                    autoGetStopIntakeTask(),
+                    autoGetStopIntakeTransferTask()
+                )
+            ))
+        );
+    }
+
+    /**
+     * A whole Flower pickup (the sequence from Red Garden, Dec 5):
+     *   1. drive up with the intake on, the intake belt on and the Pollen bar down (the gate closes);
+     *   2. wait there;
+     *   3. drive back; the bar is raised FLOWER_BAR_UP_DELAY_MS after the drive back starts, and the intake and belt
+     *      keep running for the first part of the way.
+     *
+     * @param driveUp              path into the Flower
+     * @param driveBack            path away from it (e.g. to the shoot pose)
+     * @param driveUpTimeoutMs     give up on the drive up after this long (robot stuck) and carry on
+     * @param waitMs               how long to stay at the Flower with the bar down
+     * @param intakeOnDriveBackMs  how long the intake and belt keep running after the drive back starts
+     * @param duringDriveBack      optional: more tasks started together with the drive back, e.g. a flywheel pre-spin
+     */
+    public Task autoGetFlowerIntakeTask(Path driveUp, Path driveBack, long driveUpTimeoutMs, long waitMs,
+                                        long intakeOnDriveBackMs, Task... duringDriveBack) {
+        return new SequentialTask(
+            new ParallelTask(
+                new FollowPathTask(follower, driveUp)
+                        .raceWith(new SleepTask(driveUpTimeoutMs)),
+                autoGetStartIntakeTask(),
+                autoGetPollenBarDownTask(),
+                autoGetStartIntakeTransferTask()
+            ),
+            new SleepTask(waitMs),
+            new ParallelTask(withExtras(duringDriveBack,
+                new SequentialTask(
+                    new SleepTask(FLOWER_BAR_UP_DELAY_MS),
+                    autoGetPollenBarUpTask()
+                ),
+                new FollowPathTask(follower, driveBack),
+                new SequentialTask(
+                    new SleepTask(intakeOnDriveBackMs),
+                    autoGetStopIntakeTask(),
+                    autoGetStopIntakeTransferTask()
+                )
+            ))
+        );
+    }
+
+    /**
+     * A Flower pickup that shoots from the Flower instead of driving back (Dec 6):
+     *   1. drive up with the intake on, the intake belt on and the Pollen bar down (the gate closes);
+     *   2. wait there, with the flywheel already spinning up;
+     *   3. launch from where the robot stands. The robot does not move and the bar STAYS DOWN: nothing in here raises
+     *      it, so it is still down when this task ends (raise it with autoGetPollenBarUpTask() if needed).
+     * The intake keeps running through the launch: IntakeSubsystem runs it by itself for as long as the bar is down.
+     *
+     * @param driveUp           path into the Flower
+     * @param driveUpTimeoutMs  give up on the drive up after this long (robot stuck) and carry on
+     * @param waitMs            how long to stay at the Flower, bar down and intaking, before the launch starts
+     */
+    public Task autoGetFlowerIntakeAndLaunchTask(Path driveUp, long driveUpTimeoutMs, long waitMs) {
+        return new SequentialTask(
+            new ParallelTask(
+                new FollowPathTask(follower, driveUp)
+                        .raceWith(new SleepTask(driveUpTimeoutMs)),
+                autoGetStartIntakeTask(),
+                autoGetPollenBarDownTask(),
+                autoGetStartIntakeTransferTask()
+            ),
+            autoGetSpinUpLauncherTask(),      // pre-spin during the wait, at the speed for this spot
+            new SleepTask(waitMs),
+            autoGetStopIntakeTransferTask(),  // the launch switches the belt to its launch feed
+            autoGetLaunchAllTask()
+        );
+    }
+
+    /** The given tasks followed by the caller's optional extras, as one array for a ParallelTask. */
+    private static Task[] withExtras(Task[] extras, Task... tasks) {
+        Task[] all = new Task[tasks.length + extras.length];
+        System.arraycopy(tasks, 0, all, 0, tasks.length);
+        System.arraycopy(extras, 0, all, tasks.length, extras.length);
+        return all;
     }
 }

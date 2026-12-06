@@ -47,7 +47,7 @@ public class TransferSubsystem extends Subsystem {
     // Feed power while the gate is open (shooting), for OpModes that give no setFeedPower: the autos and Competition
     // TeleOp. 0.7 = 1680 ticks/s under the belt velocity loop, the speed Whole Bot Test shoots at and the loop was
     // tuned at (Dec 5: these OpModes used transferMotorPower, 1.0 = 2400 ticks/s, before).
-    public static double launchFeedPower = 0.75;   // Dec 5: 0.7 -> 0.75 (1800 ticks/s), same as Whole Bot Test
+    public static double launchFeedPower = 0.65;   // Dec 5: 0.7 -> 0.75 -> 0.65 (1560 ticks/s with the gate open)
     public static double transferServoPower = 1.0;   // the two CR feed servos
     public static double autoNudgePower = 1.0;       // power when a ball is detected and nothing else is running
                                                      // (0.5 stalled the belt motor against a ball, Nov 14)

@@ -1,9 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmodes.autonomous;
 
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
-import com.cdarobotics.cdalib.tasks.DeferredTask;
 import com.cdarobotics.cdalib.tasks.FollowPathTask;
-import com.cdarobotics.cdalib.tasks.InstantTask;
 import com.cdarobotics.cdalib.tasks.ParallelTask;
 import com.cdarobotics.cdalib.tasks.SequentialTask;
 import com.cdarobotics.cdalib.tasks.SleepTask;
@@ -11,7 +9,6 @@ import com.cdarobotics.cdalib.tasks.Task;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
-import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.devices.FusedTurretAngleSource;
 import org.firstinspires.ftc.teamcode.pedropathing.Constants;
@@ -44,19 +41,18 @@ public class RedGardenAutonomous extends ModularOpMode {
 
     // Deadlines. A pickup run-in that has not finished after this long (robot stuck against a ball or the Flower) is
     // dropped and the program carries on with the rest of that pickup and its return path.
-    private static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // about 35 in of curve at normal speed
-    private static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 2000;   // 12 in
-    private static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 3500;  // 43 in
-    // Whole-run clock (30 s autonomous). A Flower cycle is only started if there is still time to finish it, shoot
-    // and park; otherwise the robot goes straight to the parking zone. Estimates, not yet timed on the robot.
-    private static final double FAR_FLOWER_LATEST_START_SEC = 20;    // needs about 6 s + 2.5 s to park
-    private static final double NEAR_FLOWER_LATEST_START_SEC = 16;   // needs about 12.5 s: cross, cycle, shoot, park
-    private final ElapsedTime autoTimer = new ElapsedTime();         // reset on Start
-    // How long the intake stays extended and running on the Garden balls before it is retracted.
-    private static final long GARDEN_INTAKE_EXTENDED_MS = 1000;
-    // How long the intake and the transfer keep running after the Garden retract is commanded. The first 500 ms of it
-    // are spent standing at the pickup spot, the rest while already driving to the far side.
-    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 1000;
+
+    public static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // about 35 in of curve at normal speed
+    public static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 2000;   // 12 in
+    public static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 3500;  // 43 in
+
+
+    public static final long GARDEN_INTAKE_EXTENDED_MS = 500;
+
+    public static final long FLOWER_PICKUP_BAR_DOWN_MS = 1000;
+
+    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 1500;
+    private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
 
     @Override
     protected void preload() {
@@ -91,39 +87,25 @@ public class RedGardenAutonomous extends ModularOpMode {
 
                 tasks.autoGetLaunchAllTask(),
 
-                // Garden pickup: curve round to the +y side of the balls (intake still in), then extend the intake onto
-                // them with the intake already running, retract after a moment, and keep the intake and the transfer
-                // running for GARDEN_INTAKE_AFTER_RETRACT_MS after the retract (the last part of that overlaps the drive).
-                new FollowPathTask(follower, RedGardenPaths.gardenPickup())
-                        .raceWith(new SleepTask(GARDEN_PICKUP_DEADLINE_MS)),     // stuck: carry on
-                tasks.autoGetStartIntakeTask(),          // intake and belt on first, so the rollers are already turning
-                tasks.autoGetStartIntakeTransferTask(),  // when the intake reaches the balls
-                tasks.autoGetExtendIntakeTask(),
-                new SleepTask(GARDEN_INTAKE_EXTENDED_MS),
-                tasks.autoGetRetractIntakeTask(),
-                new SleepTask(500),                                              // still intaking; time for the retract
-                // Not retracted after that half second (feedback): the extender servos have most likely shut themselves
-                // off from pushing against the wall or a ball. Restart them (signal off 0.5 s, then on again at the
-                // retracted position), the same thing gp1 Triangle does in Whole Bot Test.
-                new DeferredTask(() -> {
-                    boolean retracted = intakeSubsystem.isRetracted();
-                    android.util.Log.d("GardenPickup", "after retract + 500 ms: retracted=" + retracted);
-                    return retracted ? new SleepTask(0) : new SequentialTask(
-                            new InstantTask(intakeSubsystem::restartExtender),
-                            new SleepTask(900));
-                }),
+                tasks.autoGetGardenIntakeTask(
+                        RedGardenPaths.gardenPickup(), RedGardenPaths.wallToFar(),
+                        GARDEN_PICKUP_DEADLINE_MS, GARDEN_INTAKE_EXTENDED_MS, GARDEN_INTAKE_AFTER_RETRACT_MS,
+                        tasks.autoGetSpinUpLauncherTask(1100)),   // pre-spin on the drive back
 
+                tasks.autoGetLaunchAllTask(),
+
+                // Far flower: pick up and shoot from the flower itself; the robot stays there and the bar stays down.
+                tasks.autoGetFlowerIntakeAndLaunchTask(
+                        RedGardenPaths.pickupFarFlower(),
+                        FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS),
+
+                // Then stop the intake, back out of the flower and park. The intake only stops once the bar is raised
+                // (IntakeSubsystem runs it for as long as the bar is down, and 0.5 s after), so the bar goes up here.
                 new ParallelTask(
-                    new FollowPathTask(follower, RedGardenPaths.wallToFar()),
-                    tasks.autoGetSpinUpLauncherTask(1100),   // pre-spin on the way; the gate stays closed
-                    new SequentialTask(                      // intake + transfer stay on until 2 s after the retract
-                        new SleepTask(GARDEN_INTAKE_AFTER_RETRACT_MS - 500),
                         tasks.autoGetStopIntakeTask(),
-                        tasks.autoGetStopIntakeTransferTask()
-                    )
-                ),
+                        tasks.autoGetPollenBarUpTask(),
+                        new FollowPathTask(follower, RedGardenPaths.farFlowerToPark()))
 
-                tasks.autoGetLaunchAllTask()
 
 
 
@@ -132,44 +114,18 @@ public class RedGardenAutonomous extends ModularOpMode {
                 // Far flower, then the near flower, then park - each only if there is time left (see the constants).
                 new DeferredTask(() -> autoTimer.seconds() < FAR_FLOWER_LATEST_START_SEC
                         ? new SequentialTask(
-                                flowerCycle(RedGardenPaths.pickupFarFlower(), RedGardenPaths.farFlowerToFar(), FAR_FLOWER_PICKUP_DEADLINE_MS),
+                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupFarFlower(), RedGardenPaths.farFlowerToFar(), FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
                                 tasks.autoGetLaunchAllTask(),
                                 new DeferredTask(() -> autoTimer.seconds() < NEAR_FLOWER_LATEST_START_SEC
                                         ? new SequentialTask(
                                                 new FollowPathTask(follower, RedGardenPaths.farToNear()),
-                                                flowerCycle(RedGardenPaths.pickupNearFlower(), RedGardenPaths.nearFlowerToNear(), NEAR_FLOWER_PICKUP_DEADLINE_MS),
+                                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupNearFlower(), RedGardenPaths.nearFlowerToNear(), NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
                                                 tasks.autoGetLaunchAllTask(),
                                                 new FollowPathTask(follower, RedGardenPaths.nearToPark()))
                                         : new FollowPathTask(follower, RedGardenPaths.farToPark())))
                         : new FollowPathTask(follower, RedGardenPaths.farToPark()))
 
                  */
-            )
-        );
-    }
-
-    /**
-     * One Flower pickup, in the same shape as the Garden pickup above: bar down and intake on, drive in (with a
-     * deadline), wait for the balls, bar up and intake off, drive back; the flywheel pre-spins at the shooting-table
-     * speed on the way back. The caller shoots afterwards.
-     */
-    private Task flowerCycle(Path toFlower, Path back, long deadlineMs) {
-        return new ParallelTask(
-            new SequentialTask(
-                tasks.autoGetPollenBarDownTask(),
-                tasks.autoGetStartIntakeTask(),
-                tasks.autoGetStartIntakeTransferTask(),
-                new FollowPathTask(follower, toFlower)
-                        .raceWith(new SleepTask(deadlineMs)),        // stuck: carry on to the return path
-                new SleepTask(500),                                  // let the intake pull the balls in
-                tasks.autoGetPollenBarUpTask(),
-                tasks.autoGetStopIntakeTask(),
-                tasks.autoGetStopIntakeTransferTask(),
-                new FollowPathTask(follower, back)
-            ),
-            new SequentialTask(
-                new SleepTask(1500),
-                tasks.autoGetSpinUpLauncherTask()
             )
         );
     }
@@ -215,7 +171,6 @@ public class RedGardenAutonomous extends ModularOpMode {
     @Override
     public void start() {
         follower.setPose(RedGardenPaths.START);
-        autoTimer.reset();
         super.start();
     }
 

@@ -91,6 +91,10 @@ public class AutoAimSubsystem extends Subsystem {
     // Every shot-map speed is multiplied by this (Dec 5: 1.09, the drivers' request after shooting that day; the rows
     // above stay as measured on Dec 1). 1.0 = the map as measured. Example: 1260 -> 1373 ticks/s. Change it in Panels.
     public static double shotMapScale = 1.09;
+    // Global adjustment in ticks/s, added to every shot-map speed after the scale: speed = map * shotMapScale +
+    // shotMapOffset. Use it to move the whole table up or down by a set amount after tuning. (Dec 5: -40.)
+    // Example: 1260 * 1.09 - 40 = 1333 ticks/s. Change it in Panels.
+    public static double shotMapOffset = -40;
 
     // Fallback while SHOT_MAP_POINTS is empty:
     // Distance (in) -> velocity (ticks/s) table, 5 points, flat past the ends. Edit live in Panels.
@@ -207,7 +211,7 @@ public class AutoAimSubsystem extends Subsystem {
      */
     public double getPollenBaseVelocity() {
         if (!isAvailable()) return Double.NaN;
-        if (!shotMap.isEmpty()) return shotMapScale * shotMap.velocityAt(getShotDx(), getShotDy());
+        if (!shotMap.isEmpty()) return shotMapScale * shotMap.velocityAt(getShotDx(), getShotDy()) + shotMapOffset;
         return interpolate(getPollenDistance(), pollenVel1, pollenVel2, pollenVel3, pollenVel4, pollenVel5);
     }
 
