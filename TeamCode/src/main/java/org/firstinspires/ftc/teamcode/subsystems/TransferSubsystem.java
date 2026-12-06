@@ -43,7 +43,11 @@ public class TransferSubsystem extends Subsystem {
     // servos 0.4, and motor 0.4 with servos 1.0, both moved one ball per trigger. Motor powers above 0.4 were never
     // actually applied (a Panels copy bug, fixed with this field), and the servos were never tested below 1.0 with
     // the motor at 1.0. Defaults are full power until the sweep is done.
-    public static double transferMotorPower = 1.0;   // transfer belt motor while the feed binding is held
+    public static double transferMotorPower = 1.0;   // transfer belt motor while the feed binding is held, gate closed
+    // Feed power while the gate is open (shooting), for OpModes that give no setFeedPower: the autos and Competition
+    // TeleOp. 0.7 = 1680 ticks/s under the belt velocity loop, the speed Whole Bot Test shoots at and the loop was
+    // tuned at (Dec 5: these OpModes used transferMotorPower, 1.0 = 2400 ticks/s, before).
+    public static double launchFeedPower = 0.75;   // Dec 5: 0.7 -> 0.75 (1800 ticks/s), same as Whole Bot Test
     public static double transferServoPower = 1.0;   // the two CR feed servos
     public static double autoNudgePower = 1.0;       // power when a ball is detected and nothing else is running
                                                      // (0.5 stalled the belt motor against a ball, Nov 14)
@@ -403,7 +407,8 @@ public class TransferSubsystem extends Subsystem {
 
         boolean reverse = reversing;
 
-        double runPower = feedPower != null ? feedPower.getAsDouble() : transferMotorPower;
+        double runPower = feedPower != null ? feedPower.getAsDouble()
+                : (bindingManager.checkBinding("pollenGate") ? launchFeedPower : transferMotorPower);
         double motorCmd = manualRun ? runPower : (reverse ? -reverseNudgePower : (elementDetected ? autoNudgePower : 0));
 
         // Forward with the gate open: hold motorCmd * beltMaxVelocity. Gate closed, backwards (reverse step), stopped,

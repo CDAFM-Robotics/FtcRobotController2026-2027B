@@ -214,8 +214,21 @@ public class TurretSubsystem extends Subsystem {
         setServo(0);
     }
 
+    // When true the turret is driven during INIT as well (after it has homed), so it is already on its target when
+    // Start is pressed. Default false: the servo stays unpowered until Start, as before.
+    private boolean moveInInit = false;
+
+    /** true = follow the target during INIT too (once homed), instead of waiting for Start. The OpMode MUST then clear
+     *  the hubs' bulk cache in its own init_loop(): ModularOpMode does not during INIT, and with a frozen encoder
+     *  reading the turret never sees itself arrive and keeps turning, past its travel limits. */
+    public void setMoveInInit(boolean moveInInit) { this.moveInInit = moveInInit; }
+
     @Override
     public void init_loop() {
+        if (moveInInit) {
+            update();   // servo stays at 0 until the angle source has homed
+            return;
+        }
         angle.update();
         setServo(0);
     }

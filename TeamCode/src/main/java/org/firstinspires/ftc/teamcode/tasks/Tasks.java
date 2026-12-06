@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.tasks;
 import com.cdarobotics.cdalib.bindings.BindingManager;
 import com.cdarobotics.cdalib.tasks.InstantTask;
 import com.cdarobotics.cdalib.tasks.NullTask;
+import com.cdarobotics.cdalib.tasks.ParallelTask;
 import com.cdarobotics.cdalib.tasks.RaceTask;
 import com.cdarobotics.cdalib.tasks.SequentialTask;
 import com.cdarobotics.cdalib.tasks.SleepTask;
@@ -26,12 +27,14 @@ public class Tasks {
 
     private double intakeSpeed;
     private boolean intakeExtend;
+    private boolean pollenBarDown;   // the Flower bar (wedgeServo): the same request as TeleOp's Flower pickup
 
-    private boolean transferServoActive;
-    private boolean transferActive;
+    private boolean intakeBeltActive;   // belt on for intaking, at transferMotorPower (1.0)
+    private boolean launchBeltActive;   // belt on for launching, at launchFeedPower (0.75); wins if both are on
+    private boolean gateOpen;
 
     private boolean launcherActive;
-    // Set by autoSpinUpLauncherTask(double): the launcher runs at exactly this speed (ticks/s) instead of the
+    // Set by autoGetSpinUpLauncherTask(double): the launcher runs at exactly this speed (ticks/s) instead of the
     // automatic one. NaN = automatic (the pollenBaseVelocity source given to the constructor).
     private double fixedLauncherVelocity = Double.NaN;
 
@@ -59,43 +62,67 @@ public class Tasks {
         this.transfer = transfer;
         this.launcher = launcher;
 
-        intake.setBindings(bindingManager, () -> intakeSpeed, () -> intakeExtend, () -> false, () -> false);
-        transfer.setBindings(bindingManager, () -> transferServoActive, () -> transferActive);
+        intake.setBindings(bindingManager, () -> intakeSpeed, () -> intakeExtend, () -> pollenBarDown, () -> false);
+        // TransferSubsystem.setBindings(belt, gate). The belt runs only when one of its four tasks has switched it on:
+        //   autoGetStart/StopIntakeTransferTask  - belt for intaking, at transferMotorPower (1.0)
+        //   autoGetStart/StopLaunchTransferTask  - belt for launching, at launchFeedPower (0.75)
+        // If both are on, the launch power is used. (Dec 5: it no longer follows the intake or the flywheel by itself.)
+        // The gate is closed whenever gateOpen is false, so it is closed from INIT until a launch opens it.
+        transfer.setBindings(bindingManager, () -> intakeBeltActive || launchBeltActive, () -> gateOpen);
+        transfer.setFeedPower(() -> launchBeltActive ? TransferSubsystem.launchFeedPower : TransferSubsystem.transferMotorPower);
         launcher.setBindings(bindingManager, () -> launcherActive);
         // The launcher recomputes its target as base + manual offset every loop, so the automatic distance-based speed
         // is applied continuously while the wheels are on; the launch task just opens the gate and waits for "at speed".
-        // A fixed velocity from autoSpinUpLauncherTask(double) takes over while it is set.
+        // A fixed velocity from autoGetSpinUpLauncherTask(double) takes over while it is set.
         launcher.setVelocitySource(() -> Double.isNaN(fixedLauncherVelocity) ? pollenBaseVelocity.getAsDouble() : fixedLauncherVelocity);
     }
 
 
 
 
-    public Task autoStartTransferTask() {
+    /** Opens the Pollen gate. */
+    public Task autoGetOpenGateTask() {
         return new InstantTask(
-            () -> transferActive = true
+            () -> gateOpen = true
         );
     }
 
-    public Task autoStopTransferTask() {
+    /** Closes the Pollen gate. */
+    public Task autoGetCloseGateTask() {
         return new InstantTask(
-            () -> transferActive = false
+            () -> gateOpen = false
         );
     }
 
-    public Task autoStartTransferServoTask() {
+    /** Transfer belt on for intaking: full power (TransferSubsystem.transferMotorPower, 1.0). */
+    public Task autoGetStartIntakeTransferTask() {
         return new InstantTask(
-            () -> transferServoActive = true
+            () -> intakeBeltActive = true
         );
     }
 
-    public Task autoStopTransferServoTask() {
+    /** Ends the intaking belt request. The belt stops unless the launch request is on. */
+    public Task autoGetStopIntakeTransferTask() {
         return new InstantTask(
-            () -> transferServoActive = false
+            () -> intakeBeltActive = false
         );
     }
 
-    public Task autoSpinUpLauncherTask() {
+    /** Transfer belt on for launching: TransferSubsystem.launchFeedPower (0.75; 1800 ticks/s once the gate is open). */
+    public Task autoGetStartLaunchTransferTask() {
+        return new InstantTask(
+            () -> launchBeltActive = true
+        );
+    }
+
+    /** Ends the launching belt request. The belt stops unless the intaking request is on. */
+    public Task autoGetStopLaunchTransferTask() {
+        return new InstantTask(
+            () -> launchBeltActive = false
+        );
+    }
+
+    public Task autoGetSpinUpLauncherTask() {
         // Just open the gate: the launcher pulls its target from the velocity sources (AutoAim's distance table, or the
         // fixed defaults when a source returns NaN) every loop, so there is no fixed speed to set here.
         return new InstantTask(
@@ -107,13 +134,13 @@ public class Tasks {
     }
 
     /**
-     * Like {@link #autoSpinUpLauncherTask()}, but spins the Pollen wheel up to exactly this velocity instead of the
-     * automatic distance-based one. The fixed velocity stays in force (autoWaitForLauncherVelocityTask waits for it)
-     * until autoStopLauncherTask() or the no-argument autoSpinUpLauncherTask() runs.
+     * Like {@link #autoGetSpinUpLauncherTask()}, but spins the Pollen wheel up to exactly this velocity instead of the
+     * automatic distance-based one. The fixed velocity stays in force (autoGetWaitForLauncherVelocityTask waits for it)
+     * until autoGetStopLauncherTask() or the no-argument autoGetSpinUpLauncherTask() runs.
      *
      * @param velocity flywheel target in ticks/s
      */
-    public Task autoSpinUpLauncherTask(double velocity) {
+    public Task autoGetSpinUpLauncherTask(double velocity) {
         return new InstantTask(
             () -> {
                 fixedLauncherVelocity = velocity;
@@ -122,7 +149,7 @@ public class Tasks {
         );
     }
 
-    public Task autoStopLauncherTask() {
+    public Task autoGetStopLauncherTask() {
         return new InstantTask(
             () -> {
                 launcherActive = false;
@@ -135,7 +162,7 @@ public class Tasks {
      * Wait until the Pollen wheel is within tolerance of its live target, or LAUNCHER_SPIN_UP_TIMEOUT_MS passes,
      * whichever comes first.
      */
-    public Task autoWaitForLauncherVelocityTask() {
+    public Task autoGetWaitForLauncherVelocityTask() {
         return new RaceTask(
             new WaitUntilTask(
                 () -> launcher.getPollenCurrentVelocity() >= launcher.getPollenTargetVelocity() - LAUNCHER_AT_SPEED_TOLERANCE
@@ -144,13 +171,13 @@ public class Tasks {
         );
     }
 
-    /** Makes every launch wait for the turret, e.g. AutoTurretAimSubsystem::isOnTarget. */
+    /** Makes every launch wait for the turret, e.g. TurretSubsystem::isOnTarget. */
     public void setTurretOnTarget(BooleanSupplier turretOnTarget) {
         this.turretOnTarget = turretOnTarget;
     }
 
     /** Wait until the turret is settled on the CELL, or TURRET_ON_TARGET_TIMEOUT_MS passes, whichever comes first. */
-    public Task autoWaitForTurretTask() {
+    public Task autoGetWaitForTurretTask() {
         return new RaceTask(
             new WaitUntilTask(() -> turretOnTarget.getAsBoolean()),
             new SleepTask(TURRET_ON_TARGET_TIMEOUT_MS)
@@ -159,21 +186,27 @@ public class Tasks {
 
     public Task autoGetLaunchAllTask() {
         return new SequentialTask(
-            autoSpinUpLauncherTask(),
-            autoWaitForLauncherVelocityTask(),
-            autoWaitForTurretTask(),          // the turret has been moving during the spin-up; usually already there
-            autoStartTransferTask(),
-            autoStartTransferServoTask(),
+            autoGetSpinUpLauncherTask(),
+            autoGetStartLaunchTransferTask(),
+            new ParallelTask(
+                autoGetWaitForLauncherVelocityTask(),
+                autoGetWaitForTurretTask()
+            ),
+            autoGetOpenGateTask(),
             new SleepTask(1000),
-            autoStopLauncherTask(),
-            autoStopTransferTask(),
-            autoStopTransferServoTask()
+            autoGetStopLauncherTask(),
+            autoGetStopLaunchTransferTask(),
+            autoGetCloseGateTask()
         );
     }
 
+    /** Intake on, gate closed (a launch opens it again), so nothing taken in can roll through to the flywheel. */
     public Task autoGetStartIntakeTask() {
         return new InstantTask(
-            () -> intakeSpeed = 1
+            () -> {
+                gateOpen = false;
+                intakeSpeed = 1;
+            }
         );
     }
     public Task autoGetStopIntakeTask() {
@@ -195,6 +228,23 @@ public class Tasks {
     public Task autoGetRetractIntakeTask() {
         return new InstantTask(
             () -> intakeExtend = false
+        );
+    }
+
+    /**
+     * Lower the Pollen (Flower) bar. Same request as TeleOp's Flower pickup, handled inside IntakeSubsystem: the bar
+     * only goes down once the extender is retracted, and the intake runs by itself while the bar is down.
+     */
+    public Task autoGetPollenBarDownTask() {
+        return new InstantTask(
+            () -> pollenBarDown = true
+        );
+    }
+
+    /** Raise the Pollen (Flower) bar. The intake keeps running briefly after the raise starts, then stops. */
+    public Task autoGetPollenBarUpTask() {
+        return new InstantTask(
+            () -> pollenBarDown = false
         );
     }
 }
