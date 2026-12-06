@@ -179,6 +179,11 @@ public class Tasks {
     }
 
     public Task autoGetLaunchAllTask() {
+        return autoGetLaunchAllTask(1000);
+    }
+
+    /** A launch with the gate held open for gateOpenMs (the plain autoGetLaunchAllTask() uses 1000). */
+    public Task autoGetLaunchAllTask(long gateOpenMs) {
         return new SequentialTask(
             autoGetSpinUpLauncherTask(),
             autoGetStartLaunchTransferTask(),
@@ -187,7 +192,7 @@ public class Tasks {
                 autoGetWaitForTurretTask()
             ),
             autoGetOpenGateTask(),
-            new SleepTask(1000),
+            new SleepTask(gateOpenMs),
             autoGetCloseGateTask(),               // sweeps a stalled last ball into the wheel...
             new SleepTask(LAST_BALL_SWEEP_MS),    // ...which is still at full speed while it gets there
             autoGetStopLauncherTask(),
@@ -325,29 +330,31 @@ public class Tasks {
 
     /**
      * A Flower pickup that shoots from the Flower instead of driving back (Dec 6):
-     *   1. drive up with the intake on, the intake belt on and the Pollen bar down (the gate closes);
-     *   2. wait there, with the flywheel already spinning up;
-     *   3. launch from where the robot stands. The robot does not move and the bar STAYS DOWN: nothing in here raises
-     *      it, so it is still down when this task ends (raise it with autoGetPollenBarUpTask() if needed).
-     * The intake keeps running through the launch: IntakeSubsystem runs it by itself for as long as the bar is down.
+     *   1. drive up with the intake on, the intake belt on, the Pollen bar down (the gate closes) and the flywheel
+     *      spinning up;
+     *   2. as soon as the robot is in position, launch from where it stands: no wait. The gate opens once the
+     *      flywheel is at speed and the turret is on target, and stays open for gateOpenMs while the intake keeps
+     *      pulling Pollen out of the Flower, so it intakes and shoots at the same time.
+     * The robot does not move and the bar STAYS DOWN: nothing in here raises it, so it is still down when this task
+     * ends (raise it with autoGetPollenBarUpTask() if needed). The intake keeps running through the launch:
+     * IntakeSubsystem runs it by itself for as long as the bar is down.
      *
      * @param driveUp           path into the Flower
      * @param driveUpTimeoutMs  give up on the drive up after this long (robot stuck) and carry on
-     * @param waitMs            how long to stay at the Flower, bar down and intaking, before the launch starts
+     * @param gateOpenMs        how long the gate stays open, i.e. how long it shoots what the intake brings in
      */
-    public Task autoGetFlowerIntakeAndLaunchTask(Path driveUp, long driveUpTimeoutMs, long waitMs) {
+    public Task autoGetFlowerIntakeAndLaunchTask(Path driveUp, long driveUpTimeoutMs, long gateOpenMs) {
         return new SequentialTask(
             new ParallelTask(
                 new FollowPathTask(follower, driveUp)
                         .raceWith(new SleepTask(driveUpTimeoutMs)),
                 autoGetStartIntakeTask(),
                 autoGetPollenBarDownTask(),
-                autoGetStartIntakeTransferTask()
+                autoGetStartIntakeTransferTask(),
+                autoGetSpinUpLauncherTask()   // pre-spin on the way in, at the shooting-table speed
             ),
-            autoGetSpinUpLauncherTask(),      // pre-spin during the wait, at the speed for this spot
-            new SleepTask(waitMs),
             autoGetStopIntakeTransferTask(),  // the launch switches the belt to its launch feed
-            autoGetLaunchAllTask()
+            autoGetLaunchAllTask(gateOpenMs)
         );
     }
 
