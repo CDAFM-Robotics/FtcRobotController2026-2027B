@@ -59,11 +59,95 @@ public class HiveVisionSubsystem extends Subsystem {
 
     // Camera
     public static String webcamName = "Webcam 1";
+    // Dec 6: 1280 x 720 was tried for one run (16:45) and put back: tags were still not read from the Garden pickup
+    // corner, so the pixel count was not what was missing there.
     public static int cameraWidth = 640, cameraHeight = 480;   // read once, when the subsystem is built
-    public static double decimation = 2;                       // 1 = sees farther, slower; 3 = faster
-    public static double exposureMs = 0;                       // 0 = auto; ~5-8 ms with gain cuts motion blur
-    public static int gain = 200;                              // used only with a manual exposure
+    public static double decimation = 1;                       // 1 = sees farther, slower; 3 = faster. Dec 6: 1 (was 2): tags were read in only 2 of ~480 frames from the shooting spots (50-60 in)
+    // The code default is AUTOMATIC exposure (0): it adapts to a room nobody has tuned for. A fixed exposure is faster
+    // and ignores bright lights in the view, but only suits the light it was tuned in, so it is not the default: it
+    // is tuned per room with the exposure sweep in Hive Vision Test and saved on the robot (see CAMERA_FILE below).
+    // Sweep of Dec 6, 20:50 (night, parked 68 in from the raised Red Audience cell, ceiling light in view, gain 200):
+    // every fixed exposure from 2 to 33 ms read tags in 100 % of frames; 2-3 ms gave about 24 frames a second against
+    // 13 at 16 ms and more. 3 ms was the code default for an hour that evening and was put back to automatic.
+    public static final double DEFAULT_EXPOSURE_MS = 0;        // the code default; 0 = auto
+    public static final int DEFAULT_GAIN = 200;
+    public static double exposureMs = DEFAULT_EXPOSURE_MS;     // 0 = auto
+    public static int gain = DEFAULT_GAIN;                     // used only with a manual exposure
+
+    // One place for the camera exposure (Dec 6). The value in use is exposureMs / gain above. Where it comes from:
+    //   1. a value saved on the robot in CAMERA_FILE, if that file exists. Hive Vision Test writes it (Circle after an
+    //      exposure sweep) and can delete it (Share). It survives restarts, deploys and power cycles, so a value tuned
+    //      at a venue needs no laptop.
+    //   2. otherwise the code default above.
+    // The file is read every time a program builds this subsystem, so with a saved file a Panels change to exposureMs
+    // or gain only lasts until the next INIT.
+    public static final String CAMERA_FILE = "/sdcard/FIRST/hive_camera.txt";
+    private static String cameraSource = "code default";
+
+    /** Loads the exposure saved on the robot, if any, into exposureMs / gain. Called when the subsystem is built. */
+    public static void loadSavedCamera() {
+        java.io.File f = new java.io.File(CAMERA_FILE);
+        if (!f.exists()) {
+            if (cameraSource.startsWith("saved")) {   // the file was deleted: back to the code default
+                exposureMs = DEFAULT_EXPOSURE_MS;
+                gain = DEFAULT_GAIN;
+                cameraSource = "code default";
+            }
+            return;
+        }
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            double ms = Double.NaN;
+            int g = -1;
+            String when = "";
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] kv = line.split("=", 2);
+                if (kv.length != 2) continue;
+                String k = kv[0].trim(), v = kv[1].trim();
+                if (k.equals("exposureMs")) ms = Double.parseDouble(v);
+                else if (k.equals("gain")) g = Integer.parseInt(v);
+                else if (k.equals("saved")) when = v;
+            }
+            if (Double.isNaN(ms) || ms < 0 || g < 0) return;   // unreadable file: keep what is in use
+            exposureMs = ms;
+            gain = g;
+            cameraSource = "saved on the robot" + (when.isEmpty() ? "" : " " + when);
+        } catch (java.io.IOException | NumberFormatException e) {
+            // unreadable file: keep what is in use
+        }
+    }
+
+    /** Saves this exposure on the robot and makes it the value in use. @return false if the file could not be written */
+    public static boolean saveCamera(double ms, int gainValue) {
+        String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date());
+        try (java.io.FileWriter fw = new java.io.FileWriter(CAMERA_FILE, false)) {
+            fw.write(String.format(java.util.Locale.US, "exposureMs=%.0f%ngain=%d%nsaved=%s%n", ms, gainValue, when));
+        } catch (java.io.IOException e) {
+            return false;
+        }
+        exposureMs = ms;
+        gain = gainValue;
+        cameraSource = "saved on the robot " + when;
+        return true;
+    }
+
+    /** Deletes the saved exposure; the code default is in use again. */
+    public static void deleteSavedCamera() {
+        new java.io.File(CAMERA_FILE).delete();
+        exposureMs = DEFAULT_EXPOSURE_MS;
+        gain = DEFAULT_GAIN;
+        cameraSource = "code default";
+    }
+
+    /** The exposure in use and where it comes from, e.g. "3 ms, gain 200 (saved on the robot 2026-12-06 20:50)". */
+    public static String getCameraSettingText() {
+        return (exposureMs <= 0 ? "automatic" : String.format(java.util.Locale.US, "%.0f ms, gain %d", exposureMs, gain))
+                + " (" + cameraSource + ")";
+    }
     // Sampling
+    // SLOW = one frame every this many seconds. Dec 6: loop times measured in the 21:24 Red Garden with Hive run were
+    // 24 ms with the camera OFF (during a volley), 29 ms in SLOW (during the pickup drive) and 20 ms in FAST (standing
+    // still), so FAST showed no loop-time cost and SLOW no saving; Red Garden with Hive now uses FAST instead of SLOW.
     public static double slowIntervalSec = 0.5;
     // Decisions (copied into HiveTracker every loop; see HiveTracker for what each does)
     public static double rateWindowSec = 0.4;
@@ -94,9 +178,11 @@ public class HiveVisionSubsystem extends Subsystem {
     private double lastFrameT = Double.NaN;
     private double lastLatencyMs = Double.NaN;
     private int framesProcessed = 0;
+    private String lastFrameDetail = "no Hive tags";
 
     public HiveVisionSubsystem(HardwareMap hardwareMap, Alliance alliance) {
         this.alliance = alliance;
+        loadSavedCamera();   // a value saved on the robot takes the place of the code default
         WebcamName cam = hardwareMap.tryGet(WebcamName.class, webcamName);
         if (cam == null) {
             aprilTag = null;
@@ -142,6 +228,62 @@ public class HiveVisionSubsystem extends Subsystem {
 
     public void resetTracker() { tracker.reset(); }
 
+    /**
+     * Sets the camera exposure now (Dec 6, for the exposure sweep in Hive Vision Test). ms <= 0 = automatic exposure;
+     * otherwise a fixed exposure of that many whole milliseconds with the given gain.
+     * @return false when there is no camera, it is not streaming yet, or it does not offer these controls
+     */
+    public boolean setExposure(double ms, int gainValue) {
+        if (portal == null || portal.getCameraState() != VisionPortal.CameraState.STREAMING) return false;
+        try {
+            ExposureControl exposure = portal.getCameraControl(ExposureControl.class);
+            if (ms <= 0) {
+                if (exposure.isModeSupported(ExposureControl.Mode.AperturePriority)) exposure.setMode(ExposureControl.Mode.AperturePriority);
+                else if (exposure.isModeSupported(ExposureControl.Mode.Auto)) exposure.setMode(ExposureControl.Mode.Auto);
+                else return false;
+            } else {
+                if (exposure.getMode() != ExposureControl.Mode.Manual) exposure.setMode(ExposureControl.Mode.Manual);
+                exposure.setExposure((long) ms, TimeUnit.MILLISECONDS);
+                portal.getCameraControl(GainControl.class).setGain(gainValue);
+            }
+            exposureApplied = true;   // the start-up setting is not applied on top of this
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The cell whose tags the last processed frame showed (the one with the most tags), or null for no tags. */
+    public HiveSide getLastSeenSide() {
+        HiveTracker.Sighting best = bestSighting();
+        return best == null ? null : toSide(best.cell);
+    }
+
+    /** The tilt angle (deg) read from that cell's tags in the last processed frame; NaN for no tags or no pose. */
+    public double getLastPitchDeg() {
+        HiveTracker.Sighting best = bestSighting();
+        return best == null ? Double.NaN : best.pitchDeg;
+    }
+
+    private HiveTracker.Sighting bestSighting() {
+        HiveTracker.Sighting best = null;
+        for (HiveTracker.Sighting sighting : lastSightings) if (best == null || sighting.tags > best.tags) best = sighting;
+        return best;
+    }
+
+    /** How many of our Hive's tags the last processed frame showed (0 to 4; the most for one cell). */
+    public int getLastTagCount() {
+        int n = 0;
+        for (HiveTracker.Sighting sighting : lastSightings) n = Math.max(n, sighting.tags);
+        return n;
+    }
+
+    /** Saves the next camera picture to /sdcard/VisionPortal-<name>.png on the robot, to check afterwards what the
+     *  camera could see from a spot. Does nothing without a camera. */
+    public void saveFrame(String name) {
+        if (portal != null && portal.getCameraState() == VisionPortal.CameraState.STREAMING) portal.saveNextFrameRaw(name);
+    }
+
     // ---- answers ----
 
     public boolean isConnected() { return portal != null; }
@@ -162,6 +304,10 @@ public class HiveVisionSubsystem extends Subsystem {
     /** Goes up every time the side changes, so Auto can tell it flipped since it last looked. */
     public int getSideChangeCount() { return tracker.getSideChanges(); }
     public Mode getMode() { return mode; }
+    /** Camera frames given to the tracker so far (goes up by one per processed frame). */
+    public int getFramesProcessed() { return framesProcessed; }
+    /** What the last processed frame showed: each tag or cluster as name(tags, angle), or "no Hive tags". */
+    public String getLastFrameText() { return lastFrameDetail; }
     public Alliance getAlliance() { return alliance; }
 
     private HiveSide toSide(HiveTracker.Cell c) {
@@ -212,11 +358,22 @@ public class HiveVisionSubsystem extends Subsystem {
         framesProcessed++;
         lastFrameT = t;
         lastSightings.clear();
+        StringBuilder where = new StringBuilder();
         for (AprilTagDetection d : fresh) {
             HiveTracker.Sighting s = toSighting(d);
-            if (s != null) lastSightings.add(s);
+            if (s != null) {
+                lastSightings.add(s);
+                // Where the tag sits in the picture (Dec 6): elevation and bearing are degrees from the centre of the
+                // image (up and left are +), range is inches from the camera. An elevation near the edge of the
+                // camera's view (about -20 at the bottom) means the tags are about to drop out of the picture.
+                where.append(s.source).append(String.format(java.util.Locale.US, "(%d tags, pitch %.1f", s.tags, s.pitchDeg));
+                if (d.ftcPose != null) where.append(String.format(java.util.Locale.US, ", elev %.1f, bearing %.1f, range %.0f in",
+                        d.ftcPose.elevation, d.ftcPose.bearing, d.ftcPose.range));
+                where.append(") ");
+            }
             lastLatencyMs = (System.nanoTime() - d.frameAcquisitionNanoTime) / 1e6;
         }
+        lastFrameDetail = where.length() > 0 ? where.toString().trim() : "no Hive tags";
         tracker.addFrame(t, lastSightings, looking, looking ? lookSide.cell() : null);
 
         if (mode == Mode.SLOW) {   // one frame per interval, then pause the processing again

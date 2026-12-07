@@ -36,8 +36,11 @@ public class AutoAimSubsystem extends Subsystem {
     // Dec 5: 56.5 / 85.0 (and 56.0 / 85.5) were tried while shooting at the Red Garden CELL and put back the same day.
     public static double redHiveX = 58.0;
     public static double blueHiveX = 83.5;
-    public static double audienceCellY = 53.42;   // Dec 1: measured on the field (45.67 + 7.75); was 55.0 from the manual's figures
-    public static double farCellY = 88.08;        // Dec 1: mirror of audienceCellY (141.5 - 53.42); was 86.5 from the manual's figures
+    // Dec 6: back to the manual's figures (9-8, 9-10). The opening is the outer end face of the raised CELL, tipped
+    // 30 deg; its middle is 15.75 in from the field centre (70.75). Dec 1 to Dec 6 these were 53.42 / 88.08, from a
+    // field measurement of the audience CELL (45.67 + 7.75) and its mirror.
+    public static double audienceCellY = 55.0;
+    public static double farCellY = 86.5;
 
     // Launcher center offset from the robot center, in INCHES, in the ROBOT frame:
     //   +launcherOffsetX = toward the robot's FRONT (the direction it faces),

@@ -43,7 +43,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
     public static double intakeMotorSpeed = 1.0;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 0.7;   // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7, same as Whole Bot Test)
+    public static double launchTransferPower = 0.80;  // transfer belt power while the flywheel is spinning up or shooting (Dec 6: 0.80, same as Whole Bot Test; was 0.7 for the Dec 1 map)
 
     // Flywheel target, set by hand (ticks/s).
     public static double startVelocity = 1400;
@@ -54,7 +54,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
     private double targetVelocity = startVelocity;
 
     private static final String SHOT_FILE = "/sdcard/FIRST/shot_map.csv";
-    private static final String SHOT_HEADER = "dx,dy,velocity,actualVelocity,distance,alliance,cell,x,y,headingDeg,turretOnTarget";
+    private static final String SHOT_HEADER = "dx,dy,velocity,actualVelocity,distance,alliance,cell,x,y,headingDeg,turretOnTarget,mapVelocityBefore,beltPower,battery,time";
     private int savedThisRun = 0;
     private int savedInFile = -1;   // shots in the file, counted from the file itself; -1 = not counted yet
     private String saveMessage = "nothing saved yet this run";
@@ -177,13 +177,22 @@ public class ShooterVelocityTuner extends ModularOpMode {
     // gateRecloseDropTicks > 0 brings back a safety re-close: the gate shuts again if the wheel falls that many
     // ticks/s below its target, and re-opens when it is back at speed. 0 = never re-close while RT is held.
     public static double gateRecloseDropTicks = 0;
+    // Dec 6: same settle time as Whole Bot Test, so shots are measured the way they are shot in a match: the wheel
+    // must have been at speed this long, without a break, before the gate opens. 0 = no wait.
+    public static double gateSettleSec = 0.3;
     private boolean gateLatched = false;
+    private long atSpeedSinceNs = 0;   // when the wheel last entered the ready band; 0 = not at speed
 
     /** Run once per loop, before the subsystems update. */
     private void updateGateLatch() {
+        long now = System.nanoTime();
+        if (!shooterSubsystem.isAtSpeed()) atSpeedSinceNs = 0;
+        else if (atSpeedSinceNs == 0) atSpeedSinceNs = now;
+        boolean settled = atSpeedSinceNs != 0 && (now - atSpeedSinceNs) >= (long) (gateSettleSec * 1e9);
+
         if (!shooting()) {
             gateLatched = false;
-        } else if (shooterSubsystem.isAtSpeed()) {
+        } else if (settled) {
             gateLatched = true;
         } else if (gateRecloseDropTicks > 0
                 && shooterSubsystem.getCurrentVelocity() < shooterSubsystem.getTargetVelocity() - gateRecloseDropTicks) {
@@ -229,11 +238,15 @@ public class ShooterVelocityTuner extends ModularOpMode {
         }
         java.io.File file = new java.io.File(SHOT_FILE);
         boolean isNew = !file.exists() || file.length() == 0;
-        String line = String.format(java.util.Locale.US, "%.2f,%.2f,%.0f,%.0f,%.2f,%s,%s,%.2f,%.2f,%.1f,%b",
+        String line = String.format(java.util.Locale.US, "%.2f,%.2f,%.0f,%.0f,%.2f,%s,%s,%.2f,%.2f,%.1f,%b,%.0f,%.2f,%.2f,%s",
                 aim.getShotDx(), aim.getShotDy(), targetVelocity, shooterSubsystem.getCurrentVelocity(),
                 aim.getPollenDistance(), localizerSubsystem.getAlliance(), aim.getTargetCell(),
                 localizerSubsystem.getX(), localizerSubsystem.getY(), Math.toDegrees(localizerSubsystem.getHeading()),
-                shooterSubsystem.isTurretOnTarget());
+                shooterSubsystem.isTurretOnTarget(),
+                // Dec 6: what the robot was using here before this retune (map x shotMapScale), the belt power,
+                // the battery voltage and the time, so rows from different days and setups can be told apart.
+                shooterSubsystem.getMapVelocity(), launchTransferPower, batteryVolts(),
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()));
         try (java.io.FileWriter fw = new java.io.FileWriter(file, true)) {
             if (isNew) fw.write(SHOT_HEADER + "\n");
             fw.write(line + "\n");
@@ -246,6 +259,15 @@ public class ShooterVelocityTuner extends ModularOpMode {
             saveMessage = "NOT saved: " + e.getMessage();
             gamepad2.rumble(600);
         }
+    }
+
+    private double batteryVolts() {
+        double v = Double.NaN;
+        for (com.qualcomm.robotcore.hardware.VoltageSensor vs : hardwareMap.voltageSensor) {
+            double r = vs.getVoltage();
+            if (r > 0 && (Double.isNaN(v) || r < v)) v = r;
+        }
+        return v;
     }
 
     /** Remove the last line of the shot file (never the header). */

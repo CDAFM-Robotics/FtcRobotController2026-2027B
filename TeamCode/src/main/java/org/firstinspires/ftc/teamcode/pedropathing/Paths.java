@@ -77,7 +77,9 @@ public class Paths {
          *  Turned 7.5 deg, the robot's front corner (plus the 3 in of extended intake) reaches 10.5 in toward the red
          *  wall, so x = 13 leaves that corner about 2.5 in off it. The middle of the intake mouth ends up at about
          *  x 11.4, y 2.1 (it was x 9.25, y 2 when straight). */
-        public static final Pose WALL = redPoseFactory.of(13, 14, -97.5);
+        // Dec 6, 23:00: y 13.5 and heading -95 (was y 14, -97.5): from the corner the pickup was getting only two balls
+        // and the robot was not square with the corner. The notes above describe the -97.5 pose.
+        public static final Pose WALL = redPoseFactory.of(13, 13.5, -95);
         /** Far side of the field (shoot spot) at 24, 119.7, facing -90 (toward the audience wall), the same heading
          *  as the Garden pickup spot, so the robot does not turn on the way here. (Dec 5: was 90; turret aim from
          *  here is now about +41 deg.) FAR_FLOWER is not straight ahead of it: pickupFarFlower() curves across,
@@ -143,6 +145,32 @@ public class Paths {
                     .until(0.35, Interpolator.linear(FACING_DOWN, FACING_ACROSS))
                     .until(0.7, Interpolator.linear(FACING_ACROSS, FACING_UP))
                     .until(1, Interpolator.constant(FACING_UP)));
+        }
+
+        // ---- Straight from the Garden pickup corner to the far flower (Dec 6, Red Garden with Hive, after a corner
+        // volley: the robot is empty, so it does not stop at the far shoot pose). ----
+        /** In line with the far flower and 12.5 in short of it, already facing it. The flower pickup starts here:
+         *  the Pollen bar and the intake only come on for the last straight run in. */
+        public static final Pose FAR_FLOWER_APPROACH = redPoseFactory.of(48, 113, 90);
+        // Control point: keeps the robot near the red wall (x about 23 at y 86, x about 31 at y 102) until it is
+        // past the Red HIVE frame (x from 46, y 51 to 90), like wallToFar(), then lets it cut across to x = 48.
+        private static final Pose wallToFarFlowerControl = redPoseFactory.of(16, 108, 0);
+
+        /** From the Garden pickup corner to FAR_FLOWER_APPROACH in one curve. Turns from the corner heading to 90 to
+         *  its LEFT, through 0 (facing the field centre), the same way round as the other flower paths, so the CELL
+         *  never passes behind the turret's stop. The turn is finished by 80 % of the path. */
+        public static Path wallToFarFlowerApproach() {
+            final double corner = WALL.heading();
+            return curve(WALL, wallToFarFlowerControl, FAR_FLOWER_APPROACH).heading(Interpolator.piecewise()
+                    .until(0.15, Interpolator.constant(corner))
+                    .until(0.5, Interpolator.linear(corner, FACING_ACROSS))
+                    .until(0.8, Interpolator.linear(FACING_ACROSS, FACING_UP))
+                    .until(1, Interpolator.constant(FACING_UP)));
+        }
+
+        /** The last straight run from FAR_FLOWER_APPROACH into the far flower, intake first, facing 90. */
+        public static Path approachToFarFlower() {
+            return line(FAR_FLOWER_APPROACH, FAR_FLOWER).constant(FAR_FLOWER);
         }
 
         /** Back out of the far flower to the far shoot pose: the same curve reversed. Backs straight out at 90 for
