@@ -50,6 +50,8 @@ public class RedGardenAutonomous extends ModularOpMode {
     public static final long GARDEN_INTAKE_EXTENDED_MS = 500;
 
     public static final long FLOWER_PICKUP_BAR_DOWN_MS = 1000;
+    // Shooting from the flower: how long the gate stays open while the intake keeps feeding from the flower.
+    public static final long FLOWER_SHOOT_GATE_OPEN_MS = 2000;
 
     private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 1500;
     private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
@@ -94,10 +96,11 @@ public class RedGardenAutonomous extends ModularOpMode {
 
                 tasks.autoGetLaunchAllTask(),
 
-                // Far flower: pick up and shoot from the flower itself; the robot stays there and the bar stays down.
+                // Far flower: start firing as soon as the robot is in position, intaking from the flower at the same
+                // time; the robot stays there and the bar stays down.
                 tasks.autoGetFlowerIntakeAndLaunchTask(
                         RedGardenPaths.pickupFarFlower(),
-                        FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS),
+                        FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_SHOOT_GATE_OPEN_MS),
 
                 // Then stop the intake, back out of the flower and park. The intake only stops once the bar is raised
                 // (IntakeSubsystem runs it for as long as the bar is down, and 0.5 s after), so the bar goes up here.

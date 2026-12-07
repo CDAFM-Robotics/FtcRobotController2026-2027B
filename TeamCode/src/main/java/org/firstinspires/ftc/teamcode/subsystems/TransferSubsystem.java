@@ -117,6 +117,29 @@ public class TransferSubsystem extends Subsystem {
     private int intakeBallStartPos = 0;            // belt position when the current ball arrived
     private BooleanSupplier ballCountEnabled = () -> false;   // "the intake is running forward"
 
+    // --- "Full" light (added Dec 6) ---
+    // goBILDA PWM LED headlight on Control Hub servo port 5, configured as a Servo named "pollenFullLight". It is
+    // driven like a servo: the position is the brightness (0 = off, 1 = full). It is ON while the ball counter above
+    // says the robot holds maxBallsInTransfer Pollen (4), and off otherwise - so it goes out when the gate opens for
+    // a volley, because that is what resets the count. Optional: without the config entry nothing happens.
+    // It only knows what the counter knows, so it needs intakeColorSensor and an OpMode that calls
+    // setBallCountEnabled (Whole Bot Test does).
+    public static double fullLightOnBrightness = 1.0;
+    public static double fullLightOffBrightness = 0.0;
+    private final ServoDevice fullLight;   // null if not configured
+
+    // null = automatic (follow the ball count); TRUE / FALSE = forced on / off, for testing the light itself.
+    private Boolean fullLightOverride = null;
+
+    /** Force the light on (TRUE) or off (FALSE), or pass null to let it follow the ball count again. */
+    public void setFullLightOverride(Boolean on) { fullLightOverride = on; }
+
+    public boolean isFullLightConfigured() { return fullLight != null; }
+    /** What the light is being told to do this loop (true even when no light is configured, so tests can show it). */
+    public boolean isFullLightOn() {
+        return fullLightOverride != null ? fullLightOverride : ballCount >= maxBallsInTransfer;
+    }
+
     /** @param intakeOn true while the intake runs forward; balls are only counted then. */
     public void setBallCountEnabled(BooleanSupplier intakeOn) {
         this.ballCountEnabled = intakeOn;
@@ -172,6 +195,9 @@ public class TransferSubsystem extends Subsystem {
 
 
         pollenGateServo = new ServoDevice(hardwareMap, pollenGateServoName);
+
+        com.qualcomm.robotcore.hardware.Servo light = hardwareMap.tryGet(com.qualcomm.robotcore.hardware.Servo.class, "pollenFullLight");
+        fullLight = (light == null) ? null : new ServoDevice(light);
 
 
         RevColorSensorV3 cs1 = hardwareMap.tryGet(RevColorSensorV3.class, "colorSensor1");
@@ -347,6 +373,10 @@ public class TransferSubsystem extends Subsystem {
 
     @Override
     public void init() {
+        if (fullLight != null) {
+            fullLight.setPosition(fullLightOffBrightness);
+            fullLight.getServo().setPosition(fullLightOffBrightness);   // send it now: ServoDevice only sends on a change
+        }
     }
 
     @Override
@@ -424,6 +454,12 @@ public class TransferSubsystem extends Subsystem {
 
         updateBallCount(motorCmd, bindingManager.checkBinding("pollenGate"));
 
+        // Full light: on while the count is at the maximum. ServoDevice only writes to the hub when the value changes.
+        if (fullLight != null) {
+            fullLight.setPosition(isFullLightOn() ? fullLightOnBrightness : fullLightOffBrightness);
+            fullLight.update();
+        }
+
         boolean ballSeen = hasGameElement() || nudgeRequest.getAsBoolean();
         lastMode = manualRun ? Mode.FULL : (reverse ? Mode.REVERSE
                 : (elementDetected ? Mode.NUDGE : ((hold && ballSeen) ? Mode.HELD : Mode.OFF)));
@@ -451,6 +487,6 @@ public class TransferSubsystem extends Subsystem {
 
     @Override
     public void stop() {
-
+        if (fullLight != null) fullLight.getServo().setPosition(fullLightOffBrightness);
     }
 }
