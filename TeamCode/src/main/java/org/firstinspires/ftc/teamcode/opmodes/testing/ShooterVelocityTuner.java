@@ -43,7 +43,7 @@ public class ShooterVelocityTuner extends ModularOpMode {
     public static double intakeMotorSpeed = 1.0;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 0.80;  // transfer belt power while the flywheel is spinning up or shooting (Dec 6: 0.80, same as Whole Bot Test; was 0.7 for the Dec 1 map)
+    public static double launchTransferPower = 0.65;  // transfer belt power while the flywheel is spinning up or shooting. Dec 6: 0.65, the feed the autos and Competition TeleOp shoot with (TransferSubsystem.launchFeedPower), so the table is measured at match conditions; it was 0.80 (as Whole Bot Test) earlier that day and 0.7 for the Dec 1 map
 
     // Flywheel target, set by hand (ticks/s).
     public static double startVelocity = 1400;

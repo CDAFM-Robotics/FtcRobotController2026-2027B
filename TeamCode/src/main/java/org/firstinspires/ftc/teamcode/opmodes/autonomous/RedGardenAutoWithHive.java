@@ -151,13 +151,13 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     // every other volley (1560 ticks/s with the gate open). It was 0.70 for one deploy on Dec 6 (22:46) and put back.
     private static final double CORNER_FEED_POWER = 0.65;
     private double normalFeedPower = TransferSubsystem.launchFeedPower;   // put back after the corner volley and at Stop
-    // Corner volley only: added to the shot-map speed (ticks/s). Dec 6, 21:58: the map gave 1391 at the pickup corner
-    // and the shot went too high, so 40 lower (about 1350); still too high at 22:15, so 60 lower (about 1330); 70
-    // lower at 23:15, about 1320. Every other volley uses the map speed as it is (the first volley has its own).
-    private static final double CORNER_SPEED_ADJUST = -70;
-    // First volley, from the start spot: added to the shot-map speed (ticks/s). Dec 6: 10 lower at 22:25, 20 lower at
-    // 23:10; the map gave 1316 there in the 21:58 run, so about 1296.
-    private static final double FIRST_VOLLEY_SPEED_ADJUST = -20;
+    // Corner volley only: added to the shot-map speed (ticks/s). 0 since the shot map was retuned on Dec 7; the new
+    // map gives about 1274 at the pickup corner. On the old map (1391 there) this went -40, -60, -70 on Dec 6 because
+    // the shot was too high.
+    private static final double CORNER_SPEED_ADJUST = 0;
+    // First volley, from the start spot: added to the shot-map speed (ticks/s). 0 since the shot map was retuned on
+    // Dec 7; the new map gives about 1246 at the start spot. On the old map (1316 there) this went -10, then -20.
+    private static final double FIRST_VOLLEY_SPEED_ADJUST = 0;
     private double speedAdjust = 0;
     private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
 
