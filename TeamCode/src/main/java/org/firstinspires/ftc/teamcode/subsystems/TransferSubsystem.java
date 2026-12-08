@@ -192,6 +192,9 @@ public class TransferSubsystem extends Subsystem {
         // belt coasts on after the feed stops, so the reverse step and a stopped feed both travel a little further.
         transferMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         transferMotor.setFeedbackMagnitude(true);   // belt speed, whichever way this encoder counts
+        // REVERSE (Dec 7 2026): the motor leads are being re-wired to the correct polarity, which flips the motor.
+        // Positive power is still "feed toward the launcher". The encoder sign flips too; every use takes magnitudes.
+        transferMotor.setDirection(DcMotorSimple.Direction.REVERSE);
 
 
         pollenGateServo = new ServoDevice(hardwareMap, pollenGateServoName);
