@@ -27,7 +27,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *   Nothing held (and Flower pickup off): intake stopped, extender at retracted. Retracted beats extended if both are asked for.
  *
  * gamepad2 - shooter
- *   right bumper    spin the flywheel up
+ *   right bumper    spin the flywheel up; gamepad 2 rumbles when the flywheel reaches its target speed
  *   right trigger   shoot: the gate opens once the flywheel has held its target speed for gateSettleSec and stays
  *                   open until released
  *   dpad up / down  flywheel speed, +/- flywheelTrimStep (20 ticks/s) on top of the shot map, at every position
@@ -36,7 +36,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *
  * The turret always points at our CELL and the flywheel speed comes from the distance table (ShooterSubsystem).
  * The transfer runs at launchTransferPower whenever the flywheel is spinning up or shooting (gp2 RB / RT), and at
- * intakeTransferPower while only the intake is running. They start at 0.80 (shooting) and 1.0 (intake). The intake one is
+ * intakeTransferPower while only the intake is running. They start at 0.65 (shooting) and 1.0 (intake). The intake one is
  * stepped with gp2 dpad right/left, the shooting one with gp2 Triangle / Cross. Both stay until the robot app restarts
  * (same fields as in Panels). With the gate open the shooting value is a fraction of TransferSubsystem.beltMaxVelocity.
  */
@@ -50,7 +50,7 @@ public class WholeBotTest extends ModularOpMode {
     public static double intakeReverseSpeed = 0.4;
     public static double triggerThreshold = 0.1;   // a trigger counts as pressed above this
     public static double intakeTransferPower = 1.0;   // transfer belt power while only the intake is running
-    public static double launchTransferPower = 0.80;  // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7; Dec 5: 0.75, then 0.80 = 1920 ticks/s with the gate open: fewer last-ball stalls, same wheel sag)
+    public static double launchTransferPower = 0.65;  // transfer belt power while the flywheel is spinning up or shooting (Dec 1: 1.0 -> 0.7; Dec 5: 0.75, then 0.80; Dec 7: 0.65, the same as the autos = 1560 ticks/s with the gate open: fewer last-ball stalls, same wheel sag)
     public static double flywheelTrimStep = 20;       // one gp2 dpad up/down press changes the flywheel speed by this many ticks/s
     public static double transferPowerStep = 0.05;    // one gp2 dpad press changes a transfer power by this much
 
@@ -187,6 +187,19 @@ public class WholeBotTest extends ModularOpMode {
     private boolean gateLatched = false;
     private long atSpeedSinceNs = 0;   // when the wheel last entered the ready band; 0 = not at speed
 
+    // At-speed rumble (Dec 7): gamepad 2 rumbles once, for this long, each time the flywheel reaches its target speed
+    // while gp2 RB is held (the same "at speed" the gate uses: within the ready band of the target). It rumbles again
+    // only after the wheel has dropped out of the band or RB has been released. 0 = no rumble.
+    public static int atSpeedRumbleMs = 300;
+    private boolean rbAtSpeedPrev = false;
+
+    /** Run once per loop. */
+    private void updateAtSpeedRumble() {
+        boolean rbAtSpeed = gamepad2.right_bumper && shooterSubsystem.isAtSpeed();
+        if (rbAtSpeed && !rbAtSpeedPrev && atSpeedRumbleMs > 0) gamepad2.rumble(atSpeedRumbleMs);
+        rbAtSpeedPrev = rbAtSpeed;
+    }
+
     /** Run once per loop, before the subsystems update. */
     private void updateGateLatch() {
         long now = System.nanoTime();
@@ -284,6 +297,7 @@ public class WholeBotTest extends ModularOpMode {
         LoopProfiler.begin();
         updateGateLatch();
         updateGateSweep();
+        updateAtSpeedRumble();
         telemetry.addData("Gate sweep", "%s   sweeps %d", gateSweepEnabled ? "ON" : "off", gateSweeps);
 
         // gp1 Circle / B: toggle Flower pickup on each press.
