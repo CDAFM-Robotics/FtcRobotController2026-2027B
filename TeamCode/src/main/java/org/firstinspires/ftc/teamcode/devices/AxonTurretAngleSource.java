@@ -46,7 +46,15 @@ public class AxonTurretAngleSource implements TurretAngleSource {
     // the fixed offset between the Axon's electrical zero and mechanical zero, so the absolute reading gives the turret
     // angle with no homing. NaN turns absolute start off. Re-measured Nov 30 with the turret held straight forward
     // (1.725 V). The Nov 27 value (86.3) no longer matched the gear mesh and put the turret 51 deg off.
-    public static double servoDegAtZero = 196.3;   // Dec 7: was 188.2
+    // Dec 8: 191.2, measured in Turret Fusion Test against a pen line across the turret and the frame (launcher squared
+    // to the robot's front with a ruler, cord untwisted). The line was approached from both sides and the middle taken,
+    // so the zero sits in the centre of the gear play:
+    //   arriving clockwise:        servo 188.9, encoder 1.30 deg
+    //   arriving counterclockwise: servo 193.5, encoder 2.90 deg
+    // That is about 2.3 deg of play at the servo gear and about 1.6 deg at the encoder gear (each a little less: both
+    // stops were a touch past the line). The Dec 7 value (196.3, set by eye after the rewire) read this line as about
+    // -2.5 deg, which aimed the turret that far to the LEFT. Earlier values: 188.2 (Nov 30), 196.3 (Dec 7).
+    public static double servoDegAtZero = 191.2;   // Dec 8: was 196.3 (Dec 7), 188.2 (Nov 30)
 
     // The Axon's analog feedback is invalid (reads garbage / near 0) for the first few seconds after the servo port is
     // powered. Ignore it until this long after construction, so the baseline / absolute start is taken from a real

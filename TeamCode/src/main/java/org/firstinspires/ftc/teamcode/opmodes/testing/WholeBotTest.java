@@ -25,6 +25,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  *   left trigger    held: intake in reverse, extender at retracted (the transfer does not run for this)
  *   Triangle / Y    press: restart the extender servos after they have shut themselves off
  *   Nothing held (and Flower pickup off): intake stopped, extender at retracted. Retracted beats extended if both are asked for.
+ *   Gamepad 1 rumbles once when the robot holds 4 Pollen (when the full light comes on).
  *
  * gamepad2 - shooter
  *   right bumper    spin the flywheel up; gamepad 2 rumbles when the flywheel reaches its target speed
@@ -200,6 +201,19 @@ public class WholeBotTest extends ModularOpMode {
         rbAtSpeedPrev = rbAtSpeed;
     }
 
+    // Full rumble (Dec 8): gamepad 1 (the driver) rumbles once, for this long, when the ball counter reaches
+    // maxBallsInTransfer (4) - the same moment the full light comes on. It rumbles again only after the count has
+    // dropped (the gate opening resets it). 0 = no rumble.
+    public static int fullRumbleMs = 400;
+    private boolean fullPrev = false;
+
+    /** Run once per loop. */
+    private void updateFullRumble() {
+        boolean full = transferSubsystem.getBallCount() >= TransferSubsystem.maxBallsInTransfer;
+        if (full && !fullPrev && fullRumbleMs > 0) gamepad1.rumble(fullRumbleMs);
+        fullPrev = full;
+    }
+
     /** Run once per loop, before the subsystems update. */
     private void updateGateLatch() {
         long now = System.nanoTime();
@@ -298,6 +312,7 @@ public class WholeBotTest extends ModularOpMode {
         updateGateLatch();
         updateGateSweep();
         updateAtSpeedRumble();
+        updateFullRumble();
         telemetry.addData("Gate sweep", "%s   sweeps %d", gateSweepEnabled ? "ON" : "off", gateSweeps);
 
         // gp1 Circle / B: toggle Flower pickup on each press.

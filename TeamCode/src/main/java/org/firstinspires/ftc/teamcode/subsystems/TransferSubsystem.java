@@ -124,7 +124,12 @@ public class TransferSubsystem extends Subsystem {
     // a volley, because that is what resets the count. Optional: without the config entry nothing happens.
     // It only knows what the counter knows, so it needs intakeColorSensor and an OpMode that calls
     // setBallCountEnabled (Whole Bot Test does).
-    public static double fullLightOnBrightness = 1.0;
+    // Dec 8: dimmed from 1.0 to about 25 % brightness. The light does not start at 0: it stays dark up to about
+    // 0.28 (1100 us) and is at full from about 0.72 (1900 us), so 25 % is 0.39 and 50 % is 0.5. Those two ends are
+    // from memory of the goBILDA data sheet, not measured: check with Full Light Test and adjust here or in Panels.
+    // Dec 8, later: 0.39 still looked bright on the robot (the eye sees a quarter of the power as far more than a
+    // quarter as bright), so 0.32, roughly 10 %. If the light stays dark at this value, go back up towards 0.35.
+    public static double fullLightOnBrightness = 0.32;
     public static double fullLightOffBrightness = 0.0;
     private final ServoDevice fullLight;   // null if not configured
 

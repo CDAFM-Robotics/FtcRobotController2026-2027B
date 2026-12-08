@@ -18,6 +18,9 @@ import org.firstinspires.ftc.teamcode.subsystems.TurretSubsystem;
  * (homes the coarse encoder). The fine angle also needs {@link AxonTurretAngleSource#servoDegAtZero} set in code -
  * until then it runs coarse-only, which is a safe way to bring it up.
  *
+ * gp1 A switches what happens when the stick is released: go back to home (default) or stay where it is with the
+ * servo off.
+ *
  * What to check: point Pollen at mechanical zero (cord untwisted), press X, then jog around. "Fused" should track smoothly and
  * agree with "Coarse"; "Fine" should match modulo one sector (180 deg at 2:1). If "Fused" jumps by ~180 the coarse is
  * picking the wrong half - check gearRatio and the home. The angle counting the wrong way means reversed is flipped.
@@ -32,6 +35,11 @@ public class TurretFusionTest extends ModularOpMode {
     private TurretSubsystem turret;
     private int logCounter = 0;
 
+    // Stay mode (Dec 8), gp1 A switches it: when the stick is released the servo gets no power and the turret stays
+    // where it is, instead of going back to home. For comparing Coarse and Fine at several angles, and for pushing the
+    // turret by hand to feel the gear backlash.
+    private boolean stayHere = false;
+
     @Override
     protected void preload() {
         angle = new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage");
@@ -43,9 +51,12 @@ public class TurretFusionTest extends ModularOpMode {
     public void loop() {
         double stick = gamepad1.left_stick_x;
 
+        if (gamepad1.aWasPressed()) stayHere = !stayHere;
         if (gamepad1.xWasPressed()) turret.setHomeHere();   // point Pollen at mechanical zero (cord untwisted) first
         if (Math.abs(stick) > 0.05) {
             turret.setManualPower(stick * manualScale);
+        } else if (stayHere) {
+            turret.setManualPower(0);   // release stick -> servo off, the turret stays where it is
         } else {
             turret.setTargetDeg(TurretSubsystem.homeAngleDeg);   // release stick -> hold home via the closed loop (shake test)
         }
@@ -65,7 +76,9 @@ public class TurretFusionTest extends ModularOpMode {
         double offsetForZeroHere = FusedTurretAngleSource.zeroOffsetDeg - turret.getAngleDeg();
         telemetry.addData(">> zeroOffsetDeg for 0 here <<", "%.2f  (turn to true zero, then paste this into the code)", offsetForZeroHere);
         telemetry.addData("Power", "%.3f", turret.getPower());
-        telemetry.addLine("gp1: stick X jog | X zero here (wait ~3s warm-up first)");
+        telemetry.addData("Fine - Coarse", "%.2f deg", angle.getFineTurretDeg() - angle.getCoarseAngleDeg());
+        telemetry.addData("On stick release (gp1 A)", stayHere ? "STAY HERE, servo off" : "go back to home");
+        telemetry.addLine("gp1: stick X jog | A stay here / go home | X zero here (wait ~3s warm-up first)");
         telemetry.update();
 
         String diag = String.format("conn=%b v=%.4f servoDeg=%.1f warmS=%.1f homed=%b fine=%.2f coarse=%.2f fused=%.2f z0=%.1f offsetForZero=%.2f",
