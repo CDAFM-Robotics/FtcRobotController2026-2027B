@@ -69,54 +69,43 @@ public class AutoAimSubsystem extends Subsystem {
     //   velocity = flywheel target in ticks/s that scored from there.
     // Defined that way the same rows serve both alliances and both CELLS (see getShotDx / getShotDy).
     // Rows come from the "Shooter Velocity Tuner" OpMode, which appends them to /sdcard/FIRST/shot_map.csv.
-    // Measured Dec 1 2026 (about 18:00-18:15) on bot 1.5 at the Red audience CELL: one ball at a time, belt 0.7,
-    // flywheel gains of 2adac12. Rows 19-24 of that day's shot_map.csv, all tuned the same way: the ball drops in
-    // after the top of its arc (halfway between the lowest speed that drops in and the speed where it first touches
-    // the top wall of the CELL).
-    // Not used, because they were tuned to "any shot that scores" (some hit the top wall on the way up) or on
-    // another battery, and read 20-80 ticks/s higher than the rows above taken at the same places:
-    //   Nov 29 (old Pinpoint offsets): rows 2-6 of the file.
-    //   Dec 1, battery later swapped out: { 38.03, 47.55, 1360 }, { 41.09, 30.38, 1350 }, { 31.03, 30.34, 1300 },
-    //     { 20.95, 30.37, 1310 }
-    //   Dec 1, 17:15-17:36: { 29.20, 36.94, 1260 }, { 17.88, 30.11, 1250 }, { 7.22, 50.07, 1280 },
-    //     { 6.53, 41.77, 1270 }, { 6.04, 34.92, 1260 }, { -22.87, 52.69, 1320 }, { -16.64, 39.94, 1240 },
-    //     { -13.20, 32.66, 1280 }
-    // RETUNED Dec 7 2026 (00:01-01:22) with the Shooter Velocity Tuner on bot 1.5 at the Red audience CELL: the rows
-    // of that night's /sdcard/FIRST/shot_map.csv (copy: doc/shot-map/shot_map_2026-12-07.csv), as saved.
-    // Conditions: one ball at a time, belt 0.65 (the feed the autos and Competition TeleOp shoot with), the two brass
-    // weights on the flywheel, CELL y at 55.0 / 86.5, battery 12.3-12.8 V.
-    // These rows read 55 to 116 ticks/s lower than the table they replace gave at the same places (after its 1.09
-    // scale and -40 offset), about 90 on average.
-    // The table they replace (Dec 1 rows, belt 0.7, no brass weights, CELL y 53.42):
-    //   { 51.14, 48.10, 1440 }, { 30.71, 35.90, 1260 }, { 10.25, 51.05, 1260 }, { 9.55, 35.43, 1220 },
-    //   { -20.37, 51.06, 1320 }, { -12.91, 33.68, 1200 }
-    // and two rows set by hand on Dec 6 for auto spots, not measured, which are not carried over:
-    //   { 13.09, 33.25, 1210 }  the Red Garden auto's far flower shot spot (gave 1279 after scale and offset)
-    //   { 2.13, 40.25, 1193 }   the Red Flower auto's start spot (gave 1260 after scale and offset)
+    // Measured Dec 9 2026 with the Shooter Velocity Tuner on bot 1.5 at the Red audience CELL, after the new hood was
+    // taken off and the old hood put back: two rows from the night (01:03, 01:38) and eight from the morning
+    // (11:36-12:34), from /sdcard/FIRST/shot_map.csv (copy: doc/shot-map/shot_map_2026-12-09.csv). Belt 0.65, battery
+    // 11.7-13.2 V. Not used: the 1210 saved at the straight-on far spot at 11:49, which was the Dec 7 map value
+    // saved unchanged; the 1340 saved there at 11:53 is the tuned one.
+    // All earlier tuning is commented out below because the hood changed. Tables before Dec 7: see git history.
     public static final double[][] SHOT_MAP_POINTS = {
             // dx,     dy,    velocity     distance (in), field x, y
-            { 39.02, 43.96, 1290 },   // 58.8  14.7, 14.0  alliance-wall side, far (near the Garden pickup corner)
-            { 28.69, 37.00, 1260 },   // 46.8  24.9, 20.7  alliance-wall side
-            { 21.40, 31.95, 1180 },   // 38.5  32.3, 26.0  alliance-wall side, close
-            {  3.44, 52.97, 1210 },   // 53.1  51.1,  5.9  straight on, far
-            {  0.78, 42.34, 1210 },   // 42.3  54.0, 16.8  straight on
-            { -1.37, 35.29, 1180 },   // 35.3  56.5, 24.0  straight on, close
-            {-29.45, 47.52, 1260 },   // 55.9  83.6, 11.0  field-centre side, far
-            {-22.16, 38.68, 1240 },   // 44.6  77.2, 20.6  field-centre side (turret not settled when saved)
-            {-19.33, 33.32, 1180 },   // 38.5  74.7, 26.1  field-centre side, close
-            // Added at 01:21 the same night: the Red Garden auto's start spot (robot 35.0, 8.6 facing 87). It was saved
-            // twice, 0.01 in apart, both 1260; one row is enough. Without it the table gave about 1246 there, from
-            // points 14 in and more away.
-            { 26.29, 50.39, 1260 },   // 56.8  35.0,  8.6  Red Garden start spot
+            { 43.26, 37.76, 1350 },   // 57.4  10.6, 14.2  alliance-wall side, far (Dec 9, 01:03)
+            { 32.96, 34.37, 1320 },   // 47.6  20.8, 23.6  alliance-wall side (Dec 9, 01:38)
+            { 26.50, 50.61, 1360 },   // 57.1  34.7,  8.5  Red Garden start spot
+            { 26.33, 42.89, 1330 },   // 50.3  34.8, 16.2  alliance-wall side
+            { 21.78, 35.99, 1310 },   // 42.1  39.7, 22.9  alliance-wall side, close (turret not settled when saved)
+            {  3.03, 52.88, 1340 },   // 53.0  58.5,  6.0  straight on, far (turret not settled when saved)
+            { -3.20, 37.39, 1290 },   // 37.5  57.2, 20.9  straight on, close
+            {-29.80, 45.16, 1350 },   // 54.1  83.6, 12.9  field-centre side, far
+            {-26.63, 35.99, 1320 },   // 44.8  80.7, 22.4  field-centre side
+            {-16.64, 30.79, 1270 },   // 35.0  70.9, 27.9  field-centre side, close
+            // Dec 7 2026 table (00:01-01:22, one ball at a time, belt 0.65), commented out Dec 9: hood changed since.
+            // { 39.02, 43.96, 1290 },   // 58.8  14.7, 14.0  alliance-wall side, far (near the Garden pickup corner)
+            // { 28.69, 37.00, 1260 },   // 46.8  24.9, 20.7  alliance-wall side
+            // { 21.40, 31.95, 1180 },   // 38.5  32.3, 26.0  alliance-wall side, close
+            // {  3.44, 52.97, 1210 },   // 53.1  51.1,  5.9  straight on, far
+            // {  0.78, 42.34, 1210 },   // 42.3  54.0, 16.8  straight on
+            // { -1.37, 35.29, 1180 },   // 35.3  56.5, 24.0  straight on, close
+            // {-29.45, 47.52, 1260 },   // 55.9  83.6, 11.0  field-centre side, far
+            // {-22.16, 38.68, 1240 },   // 44.6  77.2, 20.6  field-centre side (turret not settled when saved)
+            // {-19.33, 33.32, 1180 },   // 38.5  74.7, 26.1  field-centre side, close
+            // { 26.29, 50.39, 1260 },   // 56.8  35.0,  8.6  Red Garden start spot
     };
     private static final ShotVelocityMap shotMap = new ShotVelocityMap(SHOT_MAP_POINTS);
-    // Every shot-map speed is multiplied by this. 1.0 = the map as measured (Dec 7, with the retuned rows above). It
-    // was 1.09 from Dec 5 to Dec 7, on the Dec 1 rows. Change it in Panels.
+    // Every shot-map speed is multiplied by this. 1.0 = the map as measured (the Dec 9 rows above). Change it
+    // in Panels.
     public static double shotMapScale = 1.0;
     // Global adjustment in ticks/s, added to every shot-map speed after the scale: speed = map * shotMapScale +
-    // shotMapOffset. Use it to move the whole table up or down by a set amount. 0 = the map as measured (Dec 7); it
-    // was -40 from Dec 5 to Dec 7, on the Dec 1 rows. The rows were tuned one ball at a time: if a full volley falls
-    // short, this is the number to raise. Change it in Panels.
+    // shotMapOffset. Use it to move the whole table up or down by a set amount. 0 = the map as measured (the Dec 9
+    // rows above). Change it in Panels.
     public static double shotMapOffset = 0;
 
     // Fallback while SHOT_MAP_POINTS is empty:
