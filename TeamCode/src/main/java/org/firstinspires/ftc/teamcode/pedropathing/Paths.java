@@ -213,6 +213,91 @@ public class Paths {
         public static Path farFlowerToPark() {
             return curve(FAR_FLOWER, farFlowerControl, PARK).constant(PARK);
         }
+
+        // ---- Red Garden cycle (Dec 8): the paths of RedGardenAutonomous, in the order it drives them:
+        //   shootToGarden -> gardenToNearFlowerLineup -> lineupToNearFlower -> nearFlowerToLineup
+        //   -> nearFlowerLineupToFarShoot -> farShootToFarFlower -> farFlowerToPark.
+        // The robot shoots at START (the shoot pose), in the Garden corner (GARDEN_CORNER), at FAR and in the far flower. ----
+
+        /** Garden pickup corner from the Red Garden 2 tip auto (738303f, Dec 6 15:14): x 13, y 14, facing -97.5.
+         *  Red Garden with Hive later moved WALL to y 13.5, -95 (Dec 6, 23:00); this program keeps the earlier spot.
+         *  Dec 8: x 12 (was 13), 1 in toward the red wall. By the WALL notes above, the robot's front corner (with the
+         *  extended intake) now ends about 1.5 in off the red wall (it was about 2.5). */
+        public static final Pose GARDEN_CORNER = redPoseFactory.of(12, 14, -97.5);
+
+        /** From the shoot pose (START) into GARDEN_CORNER: gardenPickup() as it was in 738303f, the same curve and
+         *  control point (13, 32) with the heading steps 90 -> 0 -> -97.5, ending at the earlier corner spot. */
+        public static Path shootToGarden() {
+            final double up = Math.toRadians(90), across = 0, tilted = GARDEN_CORNER.heading();
+            return curve(START, gardenPickupControl, GARDEN_CORNER).heading(Interpolator.piecewise()
+                    .until(0.1, Interpolator.constant(up))
+                    .until(0.4, Interpolator.linear(up, across))
+                    .until(0.7, Interpolator.linear(across, tilted))
+                    .until(1, Interpolator.constant(tilted)));
+        }
+
+        // Near flower, entered straight (Dec 8): the robot faces the red wall (180) and drives straight in, Pollen bar
+        // first, with no turning while the bar is near the flower; it backs straight out the same way. All turning is
+        // done before NEAR_FLOWER_LINEUP and after it on the way out.
+        // NEAR_FLOWER_IN started as an estimate (x 16, from the far flower); y 48 is the old NEAR_FLOWER y.
+        // Dec 8: x 12 (was 16): at 16 the robot did not go far enough into the near flower to pick up.
+        // Dec 9: x 14 (was 12): at 12 the robot pushed too far toward the red wall and broke the flower bar. The
+        // robot's front is now about 5 in off the red wall. Do not go below 14 without checking the bar.
+        private static final double FACING_RED_WALL = Math.toRadians(180);
+        public static final Pose NEAR_FLOWER_IN = redPoseFactory.of(14, 48, 180);
+        /** In line with the near flower, 14.5 in short of it, facing it. */
+        public static final Pose NEAR_FLOWER_LINEUP = redPoseFactory.of(28.5, 48, 180);
+
+        // Control point of gardenToNearFlowerLineup(): out toward the field centre, so the robot curves out of the
+        // corner and comes up to the lineup spot from below. The curve stays at x 13-30 (Red HIVE starts at x 46).
+        private static final Pose gardenToNearFlowerControl = redPoseFactory.of(34, 24, 0);
+
+        /** From the Garden pickup corner to NEAR_FLOWER_LINEUP (about 41 in), facing the red wall when it gets there.
+         *  Dec 8: takes the short turn, -97.5 -> 180 to its RIGHT (82.5 deg). It was a 277.5 deg turn to the left, kept
+         *  so that the turret aim stayed inside its +/-180 stop; going right, the turret may have to unwind on the way.
+         *  Heading by fraction of the path:
+         *    0 - 15 %    holds -97.5 while the robot comes out of the corner
+         *    15 - 70 %   -97.5 -> -180 (the same as 180)
+         *    70 - 100 %  holds 180 into the lineup spot. */
+        public static Path gardenToNearFlowerLineup() {
+            final double corner = GARDEN_CORNER.heading(), redWallGoingRight = Math.toRadians(-180);
+            return curve(GARDEN_CORNER, gardenToNearFlowerControl, NEAR_FLOWER_LINEUP).heading(Interpolator.piecewise()
+                    .until(0.15, Interpolator.constant(corner))
+                    .until(0.7, Interpolator.linear(corner, redWallGoingRight))
+                    .until(1, Interpolator.constant(FACING_RED_WALL)));
+        }
+
+        /** Straight into the near flower from the lineup spot, facing the red wall the whole way (14.5 in). */
+        public static Path lineupToNearFlower() {
+            return line(NEAR_FLOWER_LINEUP, NEAR_FLOWER_IN).constant(FACING_RED_WALL);
+        }
+
+        /** Straight back out of the near flower to the lineup spot, still facing the red wall (14.5 in). */
+        public static Path nearFlowerToLineup() {
+            return line(NEAR_FLOWER_IN, NEAR_FLOWER_LINEUP).constant(FACING_RED_WALL);
+        }
+
+        /** From the near flower lineup spot to the far shoot pose (about 74 in): nearly straight up the field at x 24-28,
+         *  clear of the Red HIVE (x from 46). Turns from 180 to -90 to its RIGHT, through 90 and 0 (facing the field
+         *  centre): turning left would take the turret aim past -180. Heading by fraction of the path:
+         *    0 - 30 %    180 -> 90
+         *    30 - 60 %   90 -> 0
+         *    60 - 85 %   0 -> -90
+         *    85 - 100 %  holds -90 into FAR. */
+        public static Path nearFlowerLineupToFarShoot() {
+            return line(NEAR_FLOWER_LINEUP, FAR).heading(Interpolator.piecewise()
+                    .until(0.3, Interpolator.linear(FACING_RED_WALL, FACING_UP))
+                    .until(0.6, Interpolator.linear(FACING_UP, FACING_ACROSS))
+                    .until(0.85, Interpolator.linear(FACING_ACROSS, FACING_DOWN))
+                    .until(1, Interpolator.constant(FACING_DOWN)));
+        }
+
+        /** From the far shoot pose into the far flower: the same tuned curve as pickupFarFlower() (about 36 in). */
+        public static Path farShootToFarFlower() {
+            return pickupFarFlower();
+        }
+
+        // The fifth path, from the far flower to the parking zone, is farFlowerToPark() above.
     }
     public static class RedFlowerPaths {
 

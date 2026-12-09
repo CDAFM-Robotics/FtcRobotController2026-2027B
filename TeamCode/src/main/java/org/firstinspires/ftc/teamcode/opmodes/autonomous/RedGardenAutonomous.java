@@ -23,10 +23,14 @@ import org.firstinspires.ftc.teamcode.tasks.Tasks;
 import org.firstinspires.ftc.teamcode.util.PoseStorage;
 import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
 
-// Red Garden cycle auto (Dec 1: replaces the shoot-the-preload-then-park program). Starts one tile from the Garden corner
-// facing the red wall, then: drive into the wall and sweep the ball out of the corner, cross to the far side, cycle the
-// far flower, cross back, cycle the near flower, park. The intake extends and runs on each leg into a flower and stops
-// once the robot is back. This program does not shoot.
+// Red Garden cycle auto (Dec 8). Starts at the shoot pose one tile from the Garden corner, then:
+//   1. shoots the preloads from there;
+//   2. shootToGarden: Garden pickup in the corner, then shoots those balls from the corner;
+//   3. near flower: curves out to a lineup spot facing it, drives straight in, picks up, backs straight out,
+//      then drives to the far shoot pose;
+//   4. shoots there;
+//   5. farShootToFarFlower: into the far flower, picking up and shooting at the same time;
+//   6. farFlowerToPark: parks.
 // No @Photon: PhotonCore swaps in motors without their configured type, reversing every goBILDA 5202 (drive included).
 @Autonomous(name = "Red Garden", group = "0Competition")
 public class RedGardenAutonomous extends ModularOpMode {
@@ -40,21 +44,41 @@ public class RedGardenAutonomous extends ModularOpMode {
     private TurretSubsystem turretSubsystem;
 
     // Deadlines. A pickup run-in that has not finished after this long (robot stuck against a ball or the Flower) is
-    // dropped and the program carries on with the rest of that pickup and its return path.
+    // dropped and the program carries on with the rest of that pickup. Each is about 1 s per 10 in of path plus the
+    // turn, the same allowance as the Garden pickup (35 in with a 187 deg turn in 3.5 s).
 
-    public static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // about 35 in of curve at normal speed
-    public static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 2000;   // 12 in
-    public static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 3500;  // 43 in
-
+    public static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // shootToGarden: 35 in, 187 deg turn
+    // lineupToNearFlower: 14.5 in straight, no turn. The drive in never ends by itself (Dec 8 22:47 log: the robot
+    // reached the flower about 0.5 s in and then sat there until this deadline), so this is the time spent in the
+    // flower. Dec 8: 1500 (was 2500), 1 s less pickup time at the red wall flower: about 1 s in the flower.
+    public static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 1500;
+    public static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 3500;   // farShootToFarFlower: 36 in, 180 deg turn (Dec 8: was 2000)
 
     public static final long GARDEN_INTAKE_EXTENDED_MS = 500;
+    // Intake and belt keep running this long after the intake is pulled back in at the corner, before the corner
+    // volley. Dec 8: 750 (was 2500, from Red Garden with Hive): the wait in the corner was far too long. The intake
+    // runs on through the volley, so a ball still on its way in is fed up while the gate is open.
+    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 750;
+    // Corner volley: how long the gate stays open, with the intake running. Dec 8: 2000 (was 3000, from Red Garden
+    // with Hive): too long a wait after the shots. On Dec 6 the Hive auto left a ball behind at 2 s, so watch for one.
+    private static final long CORNER_GATE_OPEN_MS = 2000;
 
-    public static final long FLOWER_PICKUP_BAR_DOWN_MS = 1000;
-    // Shooting from the flower: how long the gate stays open while the intake keeps feeding from the flower.
+    // Near flower (red wall flower). Dec 8: 2 s less pickup time there: no wait in the flower (was 1000; the bar is
+    // down and the intake running from the start of the path out of the Garden), and the intake runs on for 500 ms of
+    // the back-out instead of 1500, so the robot no longer sits at the lineup spot waiting for that to finish.
+    public static final long FLOWER_PICKUP_BAR_DOWN_MS = 0;          // near flower: wait in the flower
+    private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 500;    // near flower: intake run-on on the back-out
+    // Shooting from the far flower: how long the gate stays open while the intake keeps feeding from the flower.
     public static final long FLOWER_SHOOT_GATE_OPEN_MS = 2000;
 
-    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 1500;
-    private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
+    private static final double FAR_PRE_SPIN_VELOCITY = 1100;
+    // Dec 8: every shot waits for the wheel to reach its full target velocity (the default allows 30 ticks/s below),
+    // then 0.5 s more to settle (was 0.2), before the gate opens. If the wheel never quite reaches its target, the
+    // wait ends at the 3 s spin-up timeout in Tasks. Dec 8 LauncherVelocity log: once the wheel first reaches its
+    // target it stays within about +/-20 ticks/s (one velocity-reading step) with no overshoot, so the settle time is
+    // margin rather than something the wheel needs.
+    private static final double LAUNCHER_AT_SPEED_TOLERANCE = 0;
+    private static final long PRE_SHOT_DELAY_MS = 500;        // flywheel pre-spin on the drive to FAR
 
     @Override
     protected void preload() {
@@ -83,52 +107,54 @@ public class RedGardenAutonomous extends ModularOpMode {
         turretSubsystem.setMoveInInit(true);   // home and aim during INIT, so the first shot does not wait for the turret
         registerSubsystem(turretSubsystem);
         tasks.setTurretOnTarget(turretSubsystem::isOnTarget);   // shots wait for the turret
+        tasks.setLauncherAtSpeedTolerance(LAUNCHER_AT_SPEED_TOLERANCE);   // shots wait for the full target velocity
+        tasks.setPreShotDelayMs(PRE_SHOT_DELAY_MS);
 
         taskMaster.addTask(
             new SequentialTask(
 
+                // 1. Preloads, from the start (shoot) pose.
                 tasks.autoGetLaunchAllTask(),
 
+                // 2. Garden pickup in the corner. The flywheel spins up while the intake finishes (the gate is closed,
+                //    so nothing reaches it), then the corner volley: intake on so every Garden ball comes up.
                 tasks.autoGetGardenIntakeTask(
-                        RedGardenPaths.gardenPickup(), RedGardenPaths.wallToFar(),
+                        RedGardenPaths.shootToGarden(),
                         GARDEN_PICKUP_DEADLINE_MS, GARDEN_INTAKE_EXTENDED_MS, GARDEN_INTAKE_AFTER_RETRACT_MS,
-                        tasks.autoGetSpinUpLauncherTask(1100)),   // pre-spin on the drive back
+                        tasks.autoGetSpinUpLauncherTask()),   // pre-spin at the shooting-table speed for the corner
+                tasks.autoGetStartIntakeTask(),
+                tasks.autoGetLaunchAllTask(CORNER_GATE_OPEN_MS),
+                tasks.autoGetStopIntakeTask(),
 
+                // 3. Near flower: curve out of the corner to the lineup spot, already facing the flower, with the bar
+                //    coming down at the start of that curve; then the pickup drives STRAIGHT in and backs STRAIGHT out to the lineup spot
+                //    (bar up 0.5 s into it, intake on for 1.5 s). No turning with the bar near the flower. Then the
+                //    drive to the far shoot pose, pre-spinning the flywheel on the way.
+                new ParallelTask(
+                        new FollowPathTask(follower, RedGardenPaths.gardenToNearFlowerLineup()),
+                        tasks.autoGetPollenBarDownTask()),   // Dec 8: bar down from the start of this path
+                tasks.autoGetFlowerIntakeTask(
+                        RedGardenPaths.lineupToNearFlower(), RedGardenPaths.nearFlowerToLineup(),
+                        NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS),
+                new ParallelTask(
+                        new FollowPathTask(follower, RedGardenPaths.nearFlowerLineupToFarShoot()),
+                        tasks.autoGetSpinUpLauncherTask(FAR_PRE_SPIN_VELOCITY)),
+
+                // 4. Shoot from the far shoot pose.
                 tasks.autoGetLaunchAllTask(),
 
-                // Far flower: start firing as soon as the robot is in position, intaking from the flower at the same
-                // time; the robot stays there and the bar stays down.
+                // 5. Far flower: start firing as soon as the robot is in position, intaking from the flower at the
+                //    same time; the robot stays there and the bar stays down.
                 tasks.autoGetFlowerIntakeAndLaunchTask(
-                        RedGardenPaths.pickupFarFlower(),
+                        RedGardenPaths.farShootToFarFlower(),
                         FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_SHOOT_GATE_OPEN_MS),
 
-                // Then stop the intake, back out of the flower and park. The intake only stops once the bar is raised
-                // (IntakeSubsystem runs it for as long as the bar is down, and 0.5 s after), so the bar goes up here.
+                // 6. Stop the intake, back out of the flower and park. The intake only stops once the bar is raised
+                //    (IntakeSubsystem runs it for as long as the bar is down, and 0.5 s after), so the bar goes up here.
                 new ParallelTask(
                         tasks.autoGetStopIntakeTask(),
                         tasks.autoGetPollenBarUpTask(),
                         new FollowPathTask(follower, RedGardenPaths.farFlowerToPark()))
-
-
-
-
-                /*
-
-                // Far flower, then the near flower, then park - each only if there is time left (see the constants).
-                new DeferredTask(() -> autoTimer.seconds() < FAR_FLOWER_LATEST_START_SEC
-                        ? new SequentialTask(
-                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupFarFlower(), RedGardenPaths.farFlowerToFar(), FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
-                                tasks.autoGetLaunchAllTask(),
-                                new DeferredTask(() -> autoTimer.seconds() < NEAR_FLOWER_LATEST_START_SEC
-                                        ? new SequentialTask(
-                                                new FollowPathTask(follower, RedGardenPaths.farToNear()),
-                                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupNearFlower(), RedGardenPaths.nearFlowerToNear(), NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
-                                                tasks.autoGetLaunchAllTask(),
-                                                new FollowPathTask(follower, RedGardenPaths.nearToPark()))
-                                        : new FollowPathTask(follower, RedGardenPaths.farToPark())))
-                        : new FollowPathTask(follower, RedGardenPaths.farToPark()))
-
-                 */
             )
         );
     }

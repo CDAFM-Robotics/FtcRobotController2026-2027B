@@ -7,6 +7,7 @@ import com.cdarobotics.cdalib.tasks.NullTask;
 import com.cdarobotics.cdalib.tasks.ParallelTask;
 import com.cdarobotics.cdalib.tasks.RaceTask;
 import com.cdarobotics.cdalib.tasks.SequentialTask;
+import com.cdarobotics.cdalib.tasks.DeferredTask;
 import com.cdarobotics.cdalib.tasks.SleepTask;
 import com.cdarobotics.cdalib.tasks.Task;
 import com.cdarobotics.cdalib.tasks.WaitUntilTask;
@@ -38,7 +39,11 @@ public class Tasks {
     private boolean launcherActive;
     private double fixedLauncherVelocity = Double.NaN;
 
-    private static final double LAUNCHER_AT_SPEED_TOLERANCE = 30;
+    // How far below its target the Pollen wheel may be and still count as at speed (ticks/s), and how long to wait
+    // after the wheel and turret are ready before the gate opens. Defaults 30 and 0 (as before Dec 8); an OpMode can
+    // change them with setLauncherAtSpeedTolerance() and setPreShotDelayMs().
+    private double launcherAtSpeedTolerance = 30;
+    private long preShotDelayMs = 0;
     private static final long LAUNCHER_SPIN_UP_TIMEOUT_MS = 3000;
     private static final long TURRET_ON_TARGET_TIMEOUT_MS = 3000;
     private static final long LAST_BALL_SWEEP_MS = 400;
@@ -159,10 +164,20 @@ public class Tasks {
     public Task autoGetWaitForLauncherVelocityTask() {
         return new RaceTask(
             new WaitUntilTask(
-                () -> launcher.getPollenCurrentVelocity() >= launcher.getPollenTargetVelocity() - LAUNCHER_AT_SPEED_TOLERANCE
+                () -> launcher.getPollenCurrentVelocity() >= launcher.getPollenTargetVelocity() - launcherAtSpeedTolerance
             ),
             new SleepTask(LAUNCHER_SPIN_UP_TIMEOUT_MS)
         );
+    }
+
+    /** How far below its target (ticks/s) the Pollen wheel counts as at speed. 0: it must reach the target. */
+    public void setLauncherAtSpeedTolerance(double ticksPerSecond) {
+        this.launcherAtSpeedTolerance = ticksPerSecond;
+    }
+
+    /** Wait this long after the wheel is at speed and the turret on target, before the gate opens. */
+    public void setPreShotDelayMs(long ms) {
+        this.preShotDelayMs = ms;
     }
 
     /** Makes every launch wait for the turret, e.g. TurretSubsystem::isOnTarget. */
@@ -191,6 +206,7 @@ public class Tasks {
                 autoGetWaitForLauncherVelocityTask(),
                 autoGetWaitForTurretTask()
             ),
+            new DeferredTask(() -> new SleepTask(preShotDelayMs)),   // read when the launch gets here
             autoGetOpenGateTask(),
             new SleepTask(gateOpenMs),
             autoGetCloseGateTask(),               // sweeps a stalled last ball into the wheel...
@@ -281,6 +297,39 @@ public class Tasks {
                 new FollowPathTask(follower, driveBack),
                 new SequentialTask(
                     new SleepTask(intakeOnDriveBackMs),
+                    autoGetStopIntakeTask(),
+                    autoGetStopIntakeTransferTask()
+                )
+            ))
+        );
+    }
+
+    /**
+     * A Garden pickup that stays in the corner (Dec 8), for shooting from there: the same first two steps as the
+     * method above, then the intake is retracted and keeps running (with the belt) for intakeAfterRetractMs while the
+     * robot stays where it is, then intake and belt stop. Same steps as STEP A and C in Red Garden with Hive.
+     *
+     * @param driveUp               path to the balls
+     * @param driveUpTimeoutMs      give up on the drive up after this long (robot stuck) and carry on
+     * @param waitMs                how long to stay at the end of the drive up, intake extended and running
+     * @param intakeAfterRetractMs  how long the intake and belt keep running after the retract
+     * @param afterRetract          optional: more tasks started together with the retract, e.g. a flywheel pre-spin
+     */
+    public Task autoGetGardenIntakeTask(Path driveUp, long driveUpTimeoutMs, long waitMs, long intakeAfterRetractMs,
+                                        Task... afterRetract) {
+        return new SequentialTask(
+            new ParallelTask(
+                new FollowPathTask(follower, driveUp)
+                        .raceWith(new SleepTask(driveUpTimeoutMs)),
+                autoGetStartIntakeTask(),
+                autoGetStartIntakeTransferTask(),
+                autoGetExtendIntakeTask()
+            ),
+            new SleepTask(waitMs),
+            new ParallelTask(withExtras(afterRetract,
+                autoGetRetractIntakeTask(),
+                new SequentialTask(
+                    new SleepTask(intakeAfterRetractMs),
                     autoGetStopIntakeTask(),
                     autoGetStopIntakeTransferTask()
                 )
