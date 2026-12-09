@@ -1,0 +1,3 @@
+dx,dy,velocity,actualVelocity,distance,alliance,cell,x,y,headingDeg,turretOnTarget,mapVelocityBefore,beltPower,battery,time
+43.26,37.76,1350,-0,57.42,RED,AUDIENCE,10.55,14.17,-107.2,true,1314,0.65,13.17,2026-12-09 01:03:16
+32.96,34.37,1320,220,47.62,RED,AUDIENCE,20.79,23.61,-178.5,true,1294,0.65,12.65,2026-12-09 01:38:59
