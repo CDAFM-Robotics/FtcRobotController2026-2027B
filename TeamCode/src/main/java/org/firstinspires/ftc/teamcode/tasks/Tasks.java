@@ -30,6 +30,7 @@ public class Tasks {
 
     private double intakeSpeed;
     private boolean intakeExtend;
+    private boolean intakePullIn;   // extender at INIT, its furthest-in position (what gp1 RT does in the test OpModes)
     private boolean pollenBarDown;
 
     private boolean intakeBeltActive;
@@ -61,7 +62,7 @@ public class Tasks {
         this.transfer = transfer;
         this.launcher = launcher;
 
-        intake.setBindings(bindingManager, () -> intakeSpeed, () -> intakeExtend, () -> pollenBarDown, () -> false);
+        intake.setBindings(bindingManager, () -> intakeSpeed, () -> intakeExtend, () -> pollenBarDown, () -> intakePullIn);
         // TransferSubsystem.setBindings(belt, gate). The belt runs only when one of its four tasks has switched it on:
         //   autoGetStart/StopIntakeTransferTask  - belt for intaking, at transferMotorPower (1.0)
         //   autoGetStart/StopLaunchTransferTask  - belt for launching, at launchFeedPower (0.75)
@@ -244,6 +245,19 @@ public class Tasks {
     public Task autoGetRetractIntakeTask() {
         return new InstantTask(
             () -> intakeExtend = false
+        );
+    }
+
+    /**
+     * Pulls the extender in past its retracted position to INIT, the furthest in it goes, holds it there for holdMs and
+     * lets it go back to retracted (Dec 9). The same as holding gp1 RT in Whole Bot Test and the Shooter Velocity
+     * Tuner, without the intake motor: start that separately. Off unless a program runs this task.
+     */
+    public Task autoGetPullIntakeInTask(long holdMs) {
+        return new SequentialTask(
+            new InstantTask(() -> intakePullIn = true),
+            new SleepTask(holdMs),
+            new InstantTask(() -> intakePullIn = false)
         );
     }
 

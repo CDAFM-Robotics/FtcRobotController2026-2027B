@@ -31,21 +31,20 @@ import org.firstinspires.ftc.teamcode.tasks.Tasks;
 import org.firstinspires.ftc.teamcode.util.PoseStorage;
 import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
 
-// RED GARDEN WITH HIVE (Dec 6): a copy of RedGardenAutonomous as of Dec 6 (commit c2461e4) with the Hive camera added.
-// "Red Garden" itself is unchanged and has no Hive code. What this one does:
-//   1. first volley from the start spot, camera OFF, no Hive check;
-//   2. Garden pickup; the camera comes on (FAST) when the robot reaches the pickup corner;
-//   3. during the last second of the pickup it watches the Garden-side (Red Audience)
-//      cell: seen up AND holding still -> shoot the Garden balls into it from the corner; anything else -> drive to
-//      the far side;
-//   4. then to the far Flower: after a corner volley straight there in one curve; otherwise by way of the far
-//      shooting spot, shooting the Garden balls there as Red Garden does. Pick up and shoot at the Flower, park.
-// Everything else is as in Red Garden; the rest of this comment is Red Garden's own.
-//
-// Red Garden cycle auto (Dec 1: replaces the shoot-the-preload-then-park program). Starts one tile from the Garden corner
-// facing the red wall, then: drive into the wall and sweep the ball out of the corner, cross to the far side, cycle the
-// far flower, cross back, cycle the near flower, park. The intake extends and runs on each leg into a flower and stops
-// once the robot is back. This program does not shoot.
+// RED GARDEN WITH HIVE: Red Garden (RedGardenAutonomous) with the Hive camera added. Dec 9: copied again from Red
+// Garden as it is now (the Dec 8 cycle and its timings); the first version was a copy of the Dec 6 program.
+// The routine is Red Garden's, and the camera decides one thing, whether to shoot from the Garden corner:
+//   1. preloads from the start (shoot) pose, no Hive check;
+//   1b. (Dec 9, 23:40) a short look from the start spot right after that volley: if the Hive is seen tipping or
+//      tipped, the Garden corner is skipped: red wall flower pickup, far shoot pose, and on from step 4;
+//   2. otherwise (Hive not seen tipped, or no camera) Red Garden's corner routine, with no second look (the look at
+//      the corner was taken out on Dec 9, 23:35): Garden pickup with the flywheel pre-spinning, corner volley;
+//   3. red wall flower pickup, drive to the far shoot pose;
+//   4. shoots at the far shoot pose, without a Hive check (a look there was tried on Dec 9 and taken out: the
+//      flywheel is already spinning when the robot arrives, and the camera cannot read the tags while it spins);
+//   5. farShootToFarFlower: into the far flower, picking up only (Dec 9: no shot from the flower, the turret cannot
+//      reach the CELL from there);
+//   6. farFlowerToParkShoot: backs out to PARK_SHOOT, which is inside the LOADING ZONE, and shoots from there.
 // No @Photon: PhotonCore swaps in motors without their configured type, reversing every goBILDA 5202 (drive included).
 @Autonomous(name = "Red Garden with Hive", group = "0Competition")
 public class RedGardenAutoWithHive extends ModularOpMode {
@@ -65,7 +64,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     // the corner. On arriving it is switched to FAST, and the Garden-side (Red Audience) cell is watched during the
     // last HIVE_CONFIRM_MS of the pickup, while the intake finishes, so the look costs no extra time. The robot shoots
     // from the corner only if that cell's tags are in nearly every frame AND their tilt angle does not drift by more
-    // than HIVE_STEADY_DEG over the look (averages of the first and last third of the readings). No tags, or a tilt that is changing (the Hive is tipping), or no camera: it
+    // than HIVE_STEADY_DEG over the look (averages of the first and last third of the readings). No tags, or a tilt that is changing (the Hive is tipping): it
     // drives to the far side, at once, without waiting out a tip.
     // The intake is still running during that look. If the look sees the tags but cannot call the cell still, it is
     // repeated once after the intake has stopped, so a reading shaken by the intake does not send the robot away.
@@ -77,11 +76,9 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     // gone down.
     // The earlier rule "tags read in the last 8 s count as up" is gone: it came from the runs where the camera could
     // not read from the corner, which was a wrong turret home, fixed at 20:07.
-    // A shot spins the flywheel and the transfer up together, as on the far side; the wheel starts from rest, so the
-    // shot comes about 2 s after the decision.
-    // After the decision the camera is OFF and the routine is Red Garden's: the far-side volley (only if the Garden
-    // balls were not shot from the corner), the far Flower pickup and volley, and the park. Those volleys are not
-    // checked against the Hive.
+    // The flywheel is at rest during the corner look: the camera cannot read the tags while it spins (Dec 9, 20:41).
+    // After the decision the camera is OFF and the routine is Red Garden's (with the near flower only after a corner
+    // volley). The later volleys are not checked against the Hive.
     private HiveVisionSubsystem hive;
     /** Length of the look that decides whether to shoot: the last part of the pickup (about 22 frames a second at the
      *  saved 2 ms exposure, so about 18 counted frames). A full second, because a tip starts slowly: the one of 21:24
@@ -113,6 +110,12 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     private final ElapsedTime confirmTimer = new ElapsedTime();
     private int confirmLastFrame, confirmFrames, confirmHits;
     private double confirmMinPitch, confirmMaxPitch;
+    // One reading more than HIVE_JUMP_DEG away from the one before is set aside (Dec 9, 20:41: a single frame read
+    // -45.5 deg between readings of 22-23). Only when the next reading is also away from the last good one does the
+    // look end as "moving".
+    private double confirmOddPitch = Double.NaN;
+    private double confirmWindowSec = HIVE_CONFIRM_MS / 1000.0;   // length of the look in progress
+    private boolean confirmJumped = false;
     private final java.util.List<Double> confirmPitches = new java.util.ArrayList<>();
     private String lastHiveReport = "";
     private int lastHiveFrames = -1;
@@ -121,49 +124,53 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     private final ElapsedTime hiveClock = new ElapsedTime();
     private final ElapsedTime hiveLogTimer = new ElapsedTime();
 
+    // ---- Red Garden's own settings, copied Dec 9. Keep them the same as in RedGardenAutonomous. ----
     // Deadlines. A pickup run-in that has not finished after this long (robot stuck against a ball or the Flower) is
-    // dropped and the program carries on with the rest of that pickup and its return path.
+    // dropped and the program carries on with the rest of that pickup.
+    public static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // shootToGarden: 35 in, 187 deg turn
+    // lineupToNearFlower: the drive in never ends by itself, so this is the stay at the red wall flower. 1500, as in
+    // Red Garden (1000 was tried on Dec 9 and went back with the rest of the flower pickup).
+    public static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 1500;
+    public static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 3500;   // farShootToFarFlower: 36 in, 180 deg turn
 
-    public static final long GARDEN_PICKUP_DEADLINE_MS = 3500;       // about 35 in of curve at normal speed
-    public static final long FAR_FLOWER_PICKUP_DEADLINE_MS = 2000;   // 12 in
-    public static final long NEAR_FLOWER_PICKUP_DEADLINE_MS = 3500;  // 43 in
-
-
+    // Garden corner: the intake stays extended this long after the robot arrives, then is pulled in at once.
     public static final long GARDEN_INTAKE_EXTENDED_MS = 500;
+    // Intake and belt keep running this long after the intake is pulled back in at the corner, as in Red Garden; the
+    // flywheel spins up during it. (It was 1000 while the Hive look ran here; that look was taken out at 23:35.)
+    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 750;
+    // First volley: how long the gate stays open. 1000, the usual volley. Dec 9: 600 was tried for two runs (22:43,
+    // 22:46) and the fourth preload was left behind in both. The wheel log shows why: the balls reach the wheel about
+    // 0.3 s after the gate opens and take until about 0.65 s to get through (21:10 run: gate at about 2.36 s, wheel
+    // dip 2.62-2.99 s), so a 600 ms gate shut on the last ball. Do not go below about 900.
+    private static final long FIRST_VOLLEY_GATE_OPEN_MS = 1000;
+    // Corner volley: how long the gate stays open, with the intake running. Dec 9: 1200 here (Red Garden uses 2000).
+    // In the 21:10 run the last Garden ball was through the wheel 0.7 s after the gate opened. On Dec 6 a ball was
+    // left behind at 2000, so watch for one.
+    private static final long CORNER_GATE_OPEN_MS = 1200;
 
-    public static final long FLOWER_PICKUP_BAR_DOWN_MS = 1000;
-    // Shooting from the flower: how long the gate stays open while the intake keeps feeding from the flower.
-    public static final long FLOWER_SHOOT_GATE_OPEN_MS = 2000;
-
-    // Red Garden with Hive only: 2500 (Red Garden uses 1500). The intake and the transfer belt keep running this long
-    // after the intake is pulled back in at the pickup corner. Dec 6, 21:58: with 1500 the second Garden ball had only
-    // just entered the transfer when they stopped, and it was left behind in the volley.
-    private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 2500;
-    // Corner volley (Red Garden with Hive only): how long the gate stays open, so that every Garden ball goes. The
-    // usual volley opens it for 1 s; on Dec 6 (21:24) that left a Garden ball in the transfer, because the balls
-    // from the corner are not packed against the gate the way the four preloaded ones are. 2 s is what the shot from
-    // the far Flower uses.
-    // 3 s, with the intake running. History, all Dec 6: 2 s left one Pollen behind
-    // (21:58, intake off); 3 s was set at 22:00; back to 2 s at 22:35 to save time for the park, with the intake now
-    // running; that still left one behind (22:45), so 3 s again.
-    private static final long CORNER_GATE_OPEN_MS = 3000;
-    // Corner volley only: the transfer belt's feed setting. 0.65, the same as TransferSubsystem.launchFeedPower and
-    // every other volley (1560 ticks/s with the gate open). It was 0.70 for one deploy on Dec 6 (22:46) and put back.
-    private static final double CORNER_FEED_POWER = 0.65;
-    private double normalFeedPower = TransferSubsystem.launchFeedPower;   // put back after the corner volley and at Stop
-    // Corner volley only: added to the shot-map speed (ticks/s). 0 since the shot map was retuned on Dec 7; the new
-    // map gives about 1274 at the pickup corner. On the old map (1391 there) this went -40, -60, -70 on Dec 6 because
-    // the shot was too high.
-    private static final double CORNER_SPEED_ADJUST = 0;
-    // First volley, from the start spot: added to the shot-map speed (ticks/s). 0 since the shot map was retuned on
-    // Dec 7; the new map gives about 1246 at the start spot. On the old map (1316 there) this went -10, then -20.
-    private static final double FIRST_VOLLEY_SPEED_ADJUST = 0;
-    private double speedAdjust = 0;
+    public static final long FLOWER_PICKUP_BAR_DOWN_MS = 0;          // near flower: wait in the flower
+    // Both flowers, the back-out (Dec 9, 23:10): the bar goes up as the back-out starts, the extender is pulled in to
+    // INIT (furthest in, what gp1 RT does in Whole Bot Test) for the first FLOWER_PULL_IN_MS, and the intake and the
+    // belt keep running for FLOWER_INTAKE_AFTER_DRIVE_MS, all while the robot drives; it does not wait for them.
+    // Red Garden: bar up after 0.5 s, intake 0.5 s, no pull-in. The way in is Red Garden's.
+    private static final long FLOWER_PULL_IN_MS = 500;
     private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
+    // Far flower (Dec 9, this program only): wait in the flower with the bar down, before backing out to PARK_SHOOT.
+    // Kept short: when the robot comes by way of the near flower the last volley starts at about 27 s.
+    public static final long FAR_FLOWER_PICKUP_WAIT_MS = 500;
+
+    // Flywheel pre-spin on the two long drives. Dec 9: just under the shot speed at the end of each drive (Red
+    // Garden pre-spins at 1100). In the 21:10 run the wheel arrived at 1100 and took 0.5 s more to reach 1326 at the
+    // far shoot pose and 0.7 s to reach 1344 at the park-and-shoot spot. If the shot map changes, change these too.
+    private static final double FAR_PRE_SPIN_VELOCITY = 1320;    // drive to the far shoot pose (shot speed 1326)
+    private static final double PARK_PRE_SPIN_VELOCITY = 1335;   // back-out to PARK_SHOOT (shot speed 1344)
+    // Every shot waits for the wheel to reach its full target velocity, then 0.5 s more, before the gate opens.
+    private static final double LAUNCHER_AT_SPEED_TOLERANCE = 0;
+    // Dec 9: 200 here (Red Garden uses 500). In the 21:10 run the wheel sat steady at its target through the wait.
+    private static final long PRE_SHOT_DELAY_MS = 200;
 
     @Override
     protected void preload() {
-        normalFeedPower = TransferSubsystem.launchFeedPower;
         follower = Constants.createFollower(hardwareMap);
         follower.setPose(RedGardenPaths.START);   // re-applied in start() after the Pinpoint IMU recalibration
 
@@ -175,7 +182,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         // no boost. (Dec 5: was the launcher's fixed default, 1460.) autoAimSubsystem is created further down; the
         // lambda only reads it once the OpMode is running.
         tasks = new Tasks(follower, intakeSubsystem, transferSubsystem, launcherSubsystem, bindingManager,
-                () -> autoAimSubsystem.getPollenBaseVelocity() + speedAdjust);   // speedAdjust: set for the first volley and the corner volley
+                () -> autoAimSubsystem.getPollenBaseVelocity());
 
         registerSubsystem(intakeSubsystem);
         registerSubsystem(transferSubsystem);
@@ -189,6 +196,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         turretSubsystem.setMoveInInit(true);   // home and aim during INIT, so the first shot does not wait for the turret
         registerSubsystem(turretSubsystem);
         tasks.setTurretOnTarget(turretSubsystem::isOnTarget);   // shots wait for the turret
+        tasks.setLauncherAtSpeedTolerance(LAUNCHER_AT_SPEED_TOLERANCE);   // shots wait for the full target velocity
+        tasks.setPreShotDelayMs(PRE_SHOT_DELAY_MS);
 
         hive = new HiveVisionSubsystem(hardwareMap, HiveVisionSubsystem.Alliance.RED);
         hive.setMode(Mode.OFF);    // no Hive checking until the first volley is done
@@ -197,139 +206,229 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         taskMaster.addTask(
             new SequentialTask(
 
-                new InstantTask(() -> speedAdjust = FIRST_VOLLEY_SPEED_ADJUST),   // first volley: lower than the map
-                tasks.autoGetLaunchAllTask(),                     // first volley: no Hive check, camera off
-                new InstantTask(() -> speedAdjust = 0),
+                // 1. Preloads, from the start (shoot) pose: no Hive check. The camera is switched on (FAST) so that
+                //    frames are coming in when the look after the volley starts.
+                new InstantTask(() -> hive.setMode(Mode.FAST)),
+                tasks.autoGetLaunchAllTask(FIRST_VOLLEY_GATE_OPEN_MS),
                 new InstantTask(() -> hive.saveFrame("hive-start-spot")),   // picture from the start spot, to look at after the run
 
-                // STEP A - Garden pickup, camera OFF while driving: the same steps as tasks.autoGetGardenIntakeTask(),
-                // without its drive to the far side and without a flywheel pre-spin.
-                new ParallelTask(
-                        new FollowPathTask(follower, RedGardenPaths.gardenPickup())
-                                .raceWith(new SleepTask(GARDEN_PICKUP_DEADLINE_MS)),
-                        tasks.autoGetStartIntakeTask(),
-                        tasks.autoGetStartIntakeTransferTask(),
-                        tasks.autoGetExtendIntakeTask()),
-                // At the corner: camera on (FAST, every frame). "No tags" may now count as "down".
-                new InstantTask(() -> { lookFromHere = true; hive.setMode(Mode.FAST); }),
-                new SleepTask(GARDEN_INTAKE_EXTENDED_MS),
-                tasks.autoGetRetractIntakeTask(),
-                new SleepTask(GARDEN_INTAKE_AFTER_RETRACT_MS - HIVE_CONFIRM_MS),
+                // 1b. Look at the Hive from the start spot (Dec 9, 23:40): see beginStartLook(). Camera OFF afterwards.
+                new InstantTask(this::beginStartLook),
+                new WaitUntilTask(this::startLookDone),
+                new InstantTask(() -> hive.setMode(Mode.OFF)),
 
-                // STEP B - the look: the Garden-side cell is watched during the last HIVE_CONFIRM_MS of the pickup, while
-                // the intake finishes, so the decision costs no extra time. Both parts run the full time, so the intake
-                // run-on is never cut short.
-                new InstantTask(this::startConfirm),
-                new ParallelTask(
-                        new SleepTask(HIVE_CONFIRM_MS),
-                        new WaitUntilTask(() -> !confirmActive)),
-
-                // STEP C - pickup done: intake off, belt off (the balls stand still).
-                tasks.autoGetStopIntakeTask(),
-                tasks.autoGetStopIntakeTransferTask(),
-                new InstantTask(() -> hive.saveFrame("hive-pickup-corner")),   // picture from the corner, to look at after the run
-                new InstantTask(() -> recordHiveCheck("during Garden pickup")),
-
-                // Only when that look saw the cell's tags but could not call it still ("MOVING" or "not sure"): look
-                // once more now that the intake has stopped, in case the running intake shook the reading. A real
-                // tip shows as moving again within a fraction of a second, so this costs little; a clear "up and
-                // still" or a clear "no tags" skips it.
-                new DeferredTask(() -> confirmDoubtful
+                // 2 and 3. Hive tipped by the first volley: skip the Garden corner, go straight to the red wall
+                //    flower (bar coming down on the way), pick up, and on to the far shoot pose. Otherwise the
+                //    Garden corner and its volley first (gardenRoute()). Both end at the far shoot pose.
+                new DeferredTask(() -> startTipped
                         ? new SequentialTask(
-                                new InstantTask(this::startConfirm),
-                                new WaitUntilTask(() -> !confirmActive),
-                                new InstantTask(() -> recordHiveCheck("again, intake stopped")))
-                        : new InstantTask(() -> { })),
-
-                // STEP D - decide. Both branches end at the far flower, picking up and shooting there.
-                //   Garden-side cell seen up and holding still:
-                //     1. shoot the Garden balls into it from the corner (the launch task spins up the flywheel and the
-                //        transfer together, waits for the wheel and the turret, then opens the gate; the gate stays
-                //        open CORNER_GATE_OPEN_MS and the intake runs so every ball goes);
-                //     2. the robot is empty, so it goes straight to the far flower in one curve, without stopping at
-                //        the far shoot pose (Dec 6, 23:10), pre-spinning the flywheel on the way;
-                //     3. far flower: the Pollen bar and the intake come on for the last straight run in, and it
-                //        shoots from the flower.
-                //   Anything else (no tags, tipping, no camera) - exactly what Red Garden does:
-                //     1. drive to the far shoot pose, pre-spinning the flywheel on the way;
-                //     2. shoot the Garden balls there;
-                //     3. far flower: curve in from the shoot pose and shoot from the flower.
-                // The camera stays OFF from here to the end.
-                new InstantTask(() -> { lookFromHere = false; hive.setMode(Mode.OFF); }),
-                new DeferredTask(() -> confirmedUp
-                        ? new SequentialTask(
-                                // The intake runs during this volley. In the 21:58 run the second Garden ball had only
-                                // just entered the transfer (the belt moved it 81 ticks) and sat where the belt does
-                                // not grip it: with the intake off, the belt ran 2.1 s at full feed speed with the
-                                // gate open and that ball never came up. The intake is what moves a ball there.
-                                new InstantTask(() -> {
-                                    speedAdjust = CORNER_SPEED_ADJUST;                         // corner shot: lower than the map
-                                    TransferSubsystem.launchFeedPower = CORNER_FEED_POWER;     // corner shot: belt setting
-                                }),
-                                tasks.autoGetStartIntakeTask(),
-                                tasks.autoGetLaunchAllTask(CORNER_GATE_OPEN_MS),
-                                tasks.autoGetStopIntakeTask(),
-                                new InstantTask(() -> {
-                                    speedAdjust = 0;
-                                    TransferSubsystem.launchFeedPower = normalFeedPower;
-                                }),
                                 new ParallelTask(
-                                        new FollowPathTask(follower, RedGardenPaths.wallToFarFlowerApproach()),
-                                        tasks.autoGetSpinUpLauncherTask(1100)),   // pre-spin on the drive
-                                tasks.autoGetFlowerIntakeAndLaunchTask(
-                                        RedGardenPaths.approachToFarFlower(),
-                                        FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_SHOOT_GATE_OPEN_MS))
-                        : new SequentialTask(
-                                new ParallelTask(
-                                        new FollowPathTask(follower, RedGardenPaths.wallToFar()),
-                                        tasks.autoGetSpinUpLauncherTask(1100)),   // pre-spin on the drive, as in Red Garden
-                                tasks.autoGetLaunchAllTask(),
-                                // Far flower: start firing as soon as the robot is in position, intaking from the
-                                // flower at the same time; the robot stays there and the bar stays down.
-                                tasks.autoGetFlowerIntakeAndLaunchTask(
-                                        RedGardenPaths.pickupFarFlower(),
-                                        FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_SHOOT_GATE_OPEN_MS))),
+                                        new FollowPathTask(follower, RedGardenPaths.startToNearFlowerLineup()),
+                                        tasks.autoGetPollenBarDownTask()),
+                                nearFlowerThenFar())
+                        : gardenRoute()),
 
-                // STEP E - the end of the Red Garden routine, the same from either branch.
-                // Then stop the intake, back out of the flower and park. The intake only stops once the bar is raised
-                // (IntakeSubsystem runs it for as long as the bar is down, and 0.5 s after), so the bar goes up here.
-                new ParallelTask(
-                        tasks.autoGetStopIntakeTask(),
-                        tasks.autoGetPollenBarUpTask(),
-                        new FollowPathTask(follower, RedGardenPaths.farFlowerToPark()))
+                // 4. Shoot from the far shoot pose. No Hive check.
+                tasks.autoGetLaunchAllTask(),
 
+                // 5. Far flower, pickup only (Dec 9): drive in with the bar down and the intake on, wait, then back out
+                //    to PARK_SHOOT (see flowerBackOut), pre-spinning the flywheel on the way.
+                //    PARK_SHOOT is inside the LOADING ZONE, so the robot is parked from here on.
+                flowerDriveIn(RedGardenPaths.farShootToFarFlower(),
+                        FAR_FLOWER_PICKUP_DEADLINE_MS, FAR_FLOWER_PICKUP_WAIT_MS),
+                flowerBackOut(new ParallelTask(
+                        new FollowPathTask(follower, RedGardenPaths.farFlowerToParkShoot()),
+                        tasks.autoGetSpinUpLauncherTask(PARK_PRE_SPIN_VELOCITY))),
 
-
-
-                /*
-
-                // Far flower, then the near flower, then park - each only if there is time left (see the constants).
-                new DeferredTask(() -> autoTimer.seconds() < FAR_FLOWER_LATEST_START_SEC
-                        ? new SequentialTask(
-                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupFarFlower(), RedGardenPaths.farFlowerToFar(), FAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
-                                tasks.autoGetLaunchAllTask(),
-                                new DeferredTask(() -> autoTimer.seconds() < NEAR_FLOWER_LATEST_START_SEC
-                                        ? new SequentialTask(
-                                                new FollowPathTask(follower, RedGardenPaths.farToNear()),
-                                                tasks.autoGetFlowerIntakeTask(RedGardenPaths.pickupNearFlower(), RedGardenPaths.nearFlowerToNear(), NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS, FLOWER_INTAKE_AFTER_DRIVE_MS, tasks.autoGetSpinUpLauncherTask(1100)),
-                                                tasks.autoGetLaunchAllTask(),
-                                                new FollowPathTask(follower, RedGardenPaths.nearToPark()))
-                                        : new FollowPathTask(follower, RedGardenPaths.farToPark())))
-                        : new FollowPathTask(follower, RedGardenPaths.farToPark()))
-
-                 */
+                // 6. Shoot the flower balls from the park spot. No Hive check on this volley.
+                tasks.autoGetLaunchAllTask()
             )
         );
     }
 
-    /** Starts watching the cell the turret is aimed at, for HIVE_CONFIRM_MS. With no camera it ends at once with "not up". */
+    /** Steps 2 and 3 when the Hive was not seen tipped from the start spot (Dec 9, 23:35): Red Garden's own corner
+     *  routine, with no second Hive look. Garden pickup with the flywheel pre-spinning from the retract on, corner
+     *  volley with the intake running, then the red wall flower and on to the far shoot pose. */
+    private Task gardenRoute() {
+        return new SequentialTask(
+                tasks.autoGetGardenIntakeTask(
+                        RedGardenPaths.shootToGardenSquare(),
+                        GARDEN_PICKUP_DEADLINE_MS, GARDEN_INTAKE_EXTENDED_MS, GARDEN_INTAKE_AFTER_RETRACT_MS,
+                        tasks.autoGetSpinUpLauncherTask()),   // pre-spin at the shooting-table speed for the corner
+                tasks.autoGetStartIntakeTask(),
+                tasks.autoGetLaunchAllTask(CORNER_GATE_OPEN_MS),
+                tasks.autoGetStopIntakeTask(),
+                new ParallelTask(
+                        new FollowPathTask(follower, RedGardenPaths.gardenSquareToNearFlowerLineup()),
+                        tasks.autoGetPollenBarDownTask()),
+                nearFlowerThenFar());
+    }
+
+    /** Red wall flower pickup from the lineup spot, then back out and on to the far shoot pose without stopping. */
+    private Task nearFlowerThenFar() {
+        return new SequentialTask(
+                flowerDriveIn(RedGardenPaths.lineupToNearFlowerHive(),
+                        NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS),
+                flowerBackOut(new SequentialTask(
+                        new FollowPathTask(follower, RedGardenPaths.nearFlowerToLineupHive()),
+                        new ParallelTask(
+                                new FollowPathTask(follower, RedGardenPaths.nearFlowerLineupToFarShootClear()),
+                                tasks.autoGetSpinUpLauncherTask(FAR_PRE_SPIN_VELOCITY)))));
+    }
+
+    // ---- Look from the start spot, after the first volley (Dec 9; rewritten 23:50) ----
+    // The camera watches the Garden-side cell for START_LOOK_MS after the volley ends and the robot leaves early, for
+    // the red wall flower, as soon as it sees the Hive tip:
+    //   - the tilt has moved more than START_TILT_CHANGE_DEG from where it was at the start of the look, in two
+    //     readings in a row (the start value is the median of the readings in the first START_BASELINE_SEC); or
+    //   - the cell's tags have been out of sight for START_TAGS_LOST_SEC with the flywheel below START_LOOK_WHEEL_MAX
+    //     (the camera loses the tags while the wheel is fast; after a volley it is below 900 in about 0.8 s).
+    // If neither happens by the end of the look the Hive counts as not tipped and the robot goes to the Garden.
+    // Why this long: the first version looked for 0.8 s and missed the tip of the 23:36 run. The preloads go through
+    // the wheel until about 0.7 s before the volley ends and fly for about 1 s, so they had only just landed when
+    // that look ended (tilt 17.6, then 18.9 deg, in its last two frames, after 15.3-17.2 before the volley).
+    // On Dec 6 a tip was still creeping, 5.5 deg in 1.3 s, when the robot reached the corner at about 6 s.
+    // With no camera there is no wait.
+    private static final long START_LOOK_MS = 3000;   // Dec 10: 3 s (was 2 s), to catch a slow tip
+    private static final double START_BASELINE_SEC = 0.5;
+    private static final double START_TILT_CHANGE_DEG = 3.0;
+    // A "creep" test (average tilt of the last 0.5 s against the first 0.5 s, limit 0.8 deg) was tried at 23:55 and
+    // taken out: it called a tip on a run where the Hive stayed up. The creep is still worked out and logged.
+    private final java.util.List<double[]> startReadings = new java.util.ArrayList<>();   // {seconds, tilt}
+    private static final double START_TAGS_LOST_SEC = 0.6;
+    private static final double START_LOOK_WHEEL_MAX = 900;
+    private final ElapsedTime startLookTimer = new ElapsedTime();
+    private final java.util.List<Double> startBaseReadings = new java.util.ArrayList<>();
+    private double startBaseline = Double.NaN;
+    private int startAwayCount = 0, startGoodFrames = 0, startLastFrame = -1;
+    private double startLastSeenSec = 0, startMaxChange = 0;
+    private boolean startTipped = false;
+
+    private void beginStartLook() {
+        startLookTimer.reset();
+        startBaseReadings.clear();
+        startReadings.clear();
+        startBaseline = Double.NaN;
+        startAwayCount = 0;
+        startGoodFrames = 0;
+        startLastFrame = hive.getFramesProcessed();
+        startLastSeenSec = 0;
+        startMaxChange = 0;
+        startTipped = false;
+    }
+
+    /** Asked every loop after the first volley: true once the start-spot look has its answer (in startTipped). */
+    private boolean startLookDone() {
+        if (!hive.isConnected()) {
+            endStartLook(false, "no camera: taken as not tipped");
+            return true;
+        }
+        double t = startLookTimer.seconds();
+        boolean wheelSlow = launcherSubsystem.getPollenCurrentVelocity() < START_LOOK_WHEEL_MAX;
+        if (!wheelSlow) startLastSeenSec = t;   // while the wheel is fast, missing tags mean nothing
+        if (hive.getFramesProcessed() != startLastFrame) {   // at most one camera frame a loop
+            startLastFrame = hive.getFramesProcessed();
+            double pitch = hive.getLastPitchDeg();
+            if (hive.getLastSeenSide() == HiveSide.RED_AUDIENCE && !Double.isNaN(pitch)) {
+                startGoodFrames++;
+                startLastSeenSec = t;
+                startReadings.add(new double[] {t, pitch});
+                if (Double.isNaN(startBaseline)) {
+                    startBaseReadings.add(pitch);
+                    if (t >= START_BASELINE_SEC && startBaseReadings.size() >= 3) {
+                        java.util.List<Double> sorted = new java.util.ArrayList<>(startBaseReadings);
+                        java.util.Collections.sort(sorted);
+                        startBaseline = sorted.get(sorted.size() / 2);
+                    }
+                } else {
+                    double change = Math.abs(pitch - startBaseline);
+                    startMaxChange = Math.max(startMaxChange, change);
+                    startAwayCount = change > START_TILT_CHANGE_DEG ? startAwayCount + 1 : 0;
+                }
+                RobotLog.dd("HiveAuto", "start look t=%.2f tilt %.1f (%d tags) start value %.1f wheel %.0f",
+                        t, pitch, hive.getLastTagCount(), startBaseline, launcherSubsystem.getPollenCurrentVelocity());
+            }
+        }
+        if (startAwayCount >= 2) {
+            endStartLook(true, String.format("TIPPING after %.1f s (tilt %.1f deg from its start value %.1f)",
+                    t, startMaxChange, startBaseline));
+            return true;
+        }
+        double creep = startCreep(t);   // logged only: as a tip test it was wrong (see START_TILT_CREEP_DEG)
+        if (wheelSlow && t - startLastSeenSec >= START_TAGS_LOST_SEC) {
+            endStartLook(true, String.format("TIPPED after %.1f s (no tags for %.1f s, %d readings before)",
+                    t, t - startLastSeenSec, startGoodFrames));
+            return true;
+        }
+        if (t * 1000 >= START_LOOK_MS) {
+            endStartLook(false, String.format("not tipped (%d readings in %.1f s, tilt moved at most %.1f deg, creep %+.1f deg)",
+                    startGoodFrames, t, startMaxChange, creep));
+            return true;
+        }
+        return false;
+    }
+
+    /** Average tilt of the last START_BASELINE_SEC minus the average of the first START_BASELINE_SEC of the look; 0
+     *  until the two stretches no longer overlap and each has at least 3 readings. */
+    private double startCreep(double now) {
+        if (now < 2 * START_BASELINE_SEC) return 0;
+        double first = 0, last = 0;
+        int nFirst = 0, nLast = 0;
+        for (double[] r : startReadings) {
+            if (r[0] <= START_BASELINE_SEC) { first += r[1]; nFirst++; }
+            if (r[0] > now - START_BASELINE_SEC) { last += r[1]; nLast++; }
+        }
+        return nFirst >= 3 && nLast >= 3 ? last / nLast - first / nFirst : 0;
+    }
+
+    private void endStartLook(boolean tipped, String text) {
+        startTipped = tipped;
+        hiveCheckResults += (hiveCheckResults.isEmpty() ? "" : "  |  ") + "start spot: " + text;
+        RobotLog.dd("HiveAuto", "CHECK start spot: %s -> %s", text, tipped ? "red wall flower" : "Garden corner");
+    }
+
+    /** The way into a flower, as in tasks.autoGetFlowerIntakeTask(): drive in with the bar down and the intake and
+     *  belt on (given up after deadlineMs, so the routine carries on), then wait waitMs there. */
+    private Task flowerDriveIn(Path driveIn, long deadlineMs, long waitMs) {
+        return new SequentialTask(
+                new ParallelTask(
+                        new FollowPathTask(follower, driveIn).raceWith(new SleepTask(deadlineMs)),
+                        tasks.autoGetStartIntakeTask(),
+                        tasks.autoGetPollenBarDownTask(),
+                        tasks.autoGetStartIntakeTransferTask()),
+                new SleepTask(waitMs));
+    }
+
+    /** The way out of a flower: the drive given, and from its start the bar up, the extender pulled in for
+     *  FLOWER_PULL_IN_MS, and the intake and belt on for FLOWER_INTAKE_AFTER_DRIVE_MS. Ends when the drive ends
+     *  (the drives here are all longer than the intake time). */
+    private Task flowerBackOut(Task drive) {
+        return new ParallelTask(
+                drive,
+                tasks.autoGetPollenBarUpTask(),
+                tasks.autoGetPullIntakeInTask(FLOWER_PULL_IN_MS),
+                new SequentialTask(
+                        new SleepTask(FLOWER_INTAKE_AFTER_DRIVE_MS),
+                        tasks.autoGetStopIntakeTask(),
+                        tasks.autoGetStopIntakeTransferTask()));
+    }
+
+    /** Starts watching the cell the turret is aimed at, for HIVE_CONFIRM_MS. With no camera it ends at once with "up"
+     *  (Dec 9: without a camera the robot shoots from the corner, the same routine as Red Garden). */
     private void startConfirm() {
+        startConfirm(HIVE_CONFIRM_MS / 1000.0);
+    }
+
+    /** The same look with its own length (the look from the start spot is shorter). */
+    private void startConfirm(double windowSec) {
+        confirmWindowSec = windowSec;
         confirmSide = aimedAt();
         confirmedUp = false;
         confirmDoubtful = false;
         if (!hive.isConnected()) {
             confirmActive = false;
-            confirmText = "no camera";
+            confirmedUp = true;
+            confirmText = "no camera: taken as up";
             return;
         }
         confirmActive = true;   // the caller has switched the camera to FAST
@@ -340,6 +439,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         confirmMinPitch = Double.POSITIVE_INFINITY;
         confirmMaxPitch = Double.NEGATIVE_INFINITY;
         confirmPitches.clear();
+        confirmOddPitch = Double.NaN;
+        confirmJumped = false;
     }
 
     /** Counts the frames of the look and ends it: as soon as the answer is clear, or after HIVE_CONFIRM_MS. */
@@ -350,20 +451,32 @@ public class RedGardenAutoWithHive extends ModularOpMode {
             confirmFrames++;
             if (hive.getLastSeenSide() == confirmSide && !Double.isNaN(hive.getLastPitchDeg())) {
                 confirmHits++;
-                confirmMinPitch = Math.min(confirmMinPitch, hive.getLastPitchDeg());
-                confirmMaxPitch = Math.max(confirmMaxPitch, hive.getLastPitchDeg());
-                confirmPitches.add(hive.getLastPitchDeg());
+                double pitch = hive.getLastPitchDeg();
+                boolean farFromLast = !confirmPitches.isEmpty()
+                        && Math.abs(pitch - confirmPitches.get(confirmPitches.size() - 1)) > HIVE_JUMP_DEG;
+                if (farFromLast && Double.isNaN(confirmOddPitch)) {
+                    confirmOddPitch = pitch;          // one odd reading: set aside, wait for the next
+                } else if (farFromLast) {
+                    confirmJumped = true;             // two in a row away from the last good one: it is moving
+                    confirmMaxPitch = Math.max(confirmMaxPitch, pitch);
+                    confirmMinPitch = Math.min(confirmMinPitch, pitch);
+                } else {
+                    confirmOddPitch = Double.NaN;
+                    confirmMinPitch = Math.min(confirmMinPitch, pitch);
+                    confirmMaxPitch = Math.max(confirmMaxPitch, pitch);
+                    confirmPitches.add(pitch);
+                }
             }
         }
         confirmLastFrame = hive.getFramesProcessed();
         double swing = confirmHits > 0 ? confirmMaxPitch - confirmMinPitch : 0;
         double drift = confirmDrift();
 
-        if (swing > HIVE_JUMP_DEG) {                                           // tipping fast: no need to watch any longer
+        if (confirmJumped || swing > HIVE_JUMP_DEG) {                                           // tipping fast: no need to watch any longer
             finishConfirm(false, String.format("MOVING (tilt changed %.1f deg in %.1f s)", swing, t));
         } else if (t >= 0.5 && confirmFrames >= HIVE_CONFIRM_MIN_FRAMES && confirmHits == 0) {
             finishConfirm(false, String.format("not up (no tags in %d frames)", confirmFrames));
-        } else if (t >= HIVE_CONFIRM_MS / 1000.0) {
+        } else if (t >= confirmWindowSec) {
             if (confirmFrames < HIVE_CONFIRM_MIN_FRAMES) {
                 finishConfirm(false, String.format("unknown (only %d camera frames in %.1f s)", confirmFrames, t));
             } else if (confirmHits < HIVE_CONFIRM_MIN_SHARE * confirmFrames) {
@@ -421,7 +534,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         hive.setLookingAtHive(looking, aimedAt);
         updateConfirm();
 
-        String report = !hive.isConnected() ? "camera not configured: drives to the far side"
+        String report = !hive.isConnected() ? "camera not configured: shoots from the corner, as Red Garden"
                 : String.format("%s  up: %s  %s (%s)  ready: %s", hive.getMode(), hive.getTargetSide(), hive.getState(),
                         hive.getEvidence(), hive.isReadyToShoot() ? "YES" : "no");
         telemetry.addData("Hive", report);
@@ -482,13 +595,6 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         addTurretTelemetry();
         follower.update();
         logTurretAim("init");
-    }
-
-    /** The belt setting is shared by every program, so it is put back even when the auto is stopped mid-volley. */
-    @Override
-    public void stop() {
-        TransferSubsystem.launchFeedPower = normalFeedPower;
-        super.stop();
     }
 
     @Override

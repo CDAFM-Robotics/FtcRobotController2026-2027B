@@ -225,11 +225,45 @@ public class Paths {
          *  extended intake) now ends about 1.5 in off the red wall (it was about 2.5). */
         public static final Pose GARDEN_CORNER = redPoseFactory.of(12, 14, -97.5);
 
+        // Dec 9, Red Garden with Hive only (Red Garden keeps GARDEN_CORNER): square into the corner, to try for all
+        // four Garden balls: x 9.5, facing -90. The tilted pickup always left the ball in the corner itself. Facing
+        // -90 the 18 in robot's side is 0.5 in off the red wall and the middle of the intake mouth is at x 9.5 (about
+        // x 10.4 at GARDEN_CORNER). y is the same. The curve in still comes down from the control point at x 13, so
+        // the robot closes on the red wall over the last part. The first square pickup (before Dec 6) was at x 9.25.
+        public static final Pose GARDEN_CORNER_SQUARE = redPoseFactory.of(9.5, 14, -90);
+
+        /** shootToGarden() ending at GARDEN_CORNER_SQUARE. */
+        public static Path shootToGardenSquare() {
+            return shootToGarden(GARDEN_CORNER_SQUARE);
+        }
+
+        /** gardenToNearFlowerLineup() starting at GARDEN_CORNER_SQUARE. */
+        public static Path gardenSquareToNearFlowerLineup() {
+            return gardenToNearFlowerLineup(GARDEN_CORNER_SQUARE);
+        }
+
+        // Control point of gardenSquareToFar(). Dec 9: (36, 50), was wallToFarControl (15, 105). With that one the
+        // robot ran up the red wall at x of about 14 (20:41 run: x 14.0 at y 49.8), so its side was about 5 in off the
+        // wall and brushed the red wall flower at y 48. Now it swings out first: centre at about x 24.5 as it passes
+        // y 48 (side 15 in off the red wall), widest at about x 27.6 near y 80-88 (side at x 36.6; the Red HIVE frame
+        // starts at x 46), then back in to FAR.
+        private static final Pose gardenSquareToFarControl = redPoseFactory.of(36, 50, 0);
+
+        /** From GARDEN_CORNER_SQUARE to the far shoot pose, between the red wall flower and the Red HIVE, facing -90
+         *  the whole way (for Red Garden with Hive when it does not shoot from the corner). */
+        public static Path gardenSquareToFar() {
+            return curve(GARDEN_CORNER_SQUARE, gardenSquareToFarControl, FAR).linear(GARDEN_CORNER_SQUARE, FAR);
+        }
+
         /** From the shoot pose (START) into GARDEN_CORNER: gardenPickup() as it was in 738303f, the same curve and
          *  control point (13, 32) with the heading steps 90 -> 0 -> -97.5, ending at the earlier corner spot. */
         public static Path shootToGarden() {
-            final double up = Math.toRadians(90), across = 0, tilted = GARDEN_CORNER.heading();
-            return curve(START, gardenPickupControl, GARDEN_CORNER).heading(Interpolator.piecewise()
+            return shootToGarden(GARDEN_CORNER);
+        }
+
+        private static Path shootToGarden(Pose corner) {
+            final double up = Math.toRadians(90), across = 0, tilted = corner.heading();
+            return curve(START, gardenPickupControl, corner).heading(Interpolator.piecewise()
                     .until(0.1, Interpolator.constant(up))
                     .until(0.4, Interpolator.linear(up, across))
                     .until(0.7, Interpolator.linear(across, tilted))
@@ -260,10 +294,25 @@ public class Paths {
          *    15 - 70 %   -97.5 -> -180 (the same as 180)
          *    70 - 100 %  holds 180 into the lineup spot. */
         public static Path gardenToNearFlowerLineup() {
-            final double corner = GARDEN_CORNER.heading(), redWallGoingRight = Math.toRadians(-180);
-            return curve(GARDEN_CORNER, gardenToNearFlowerControl, NEAR_FLOWER_LINEUP).heading(Interpolator.piecewise()
+            return gardenToNearFlowerLineup(GARDEN_CORNER);
+        }
+
+        private static Path gardenToNearFlowerLineup(Pose from) {
+            final double corner = from.heading(), redWallGoingRight = Math.toRadians(-180);
+            return curve(from, gardenToNearFlowerControl, NEAR_FLOWER_LINEUP).heading(Interpolator.piecewise()
                     .until(0.15, Interpolator.constant(corner))
                     .until(0.7, Interpolator.linear(corner, redWallGoingRight))
+                    .until(1, Interpolator.constant(FACING_RED_WALL)));
+        }
+
+        /** Red Garden with Hive (Dec 9), when the look after the first volley says the Hive tipped: from the shoot pose
+         *  (START) straight to NEAR_FLOWER_LINEUP (about 40 in), skipping the Garden corner. Turns from 90 to 180 to
+         *  its LEFT (a quarter turn): holds 90 for the first 10 % while the back comes off the audience wall, turns
+         *  until 70 %, then holds 180 into the lineup spot. The line runs at x 28-36, clear of the Red HIVE (x from 46). */
+        public static Path startToNearFlowerLineup() {
+            return line(START, NEAR_FLOWER_LINEUP).heading(Interpolator.piecewise()
+                    .until(0.1, Interpolator.constant(FACING_UP))
+                    .until(0.7, Interpolator.linear(FACING_UP, FACING_RED_WALL))
                     .until(1, Interpolator.constant(FACING_RED_WALL)));
         }
 
@@ -275,6 +324,21 @@ public class Paths {
         /** Straight back out of the near flower to the lineup spot, still facing the red wall (14.5 in). */
         public static Path nearFlowerToLineup() {
             return line(NEAR_FLOWER_IN, NEAR_FLOWER_LINEUP).constant(FACING_RED_WALL);
+        }
+
+        // Red Garden with Hive only (Dec 9): its own red wall flower spot, x 15.5 (Red Garden keeps NEAR_FLOWER_IN at
+        // x 14). The robot never reached x 14: the flower stopped it at x 15.3-15.8 (21:10 and 22:46 runs) and it
+        // leaned on the flower bar until the deadline. At 15.5 it stops where it ended up anyway, without pushing.
+        public static final Pose NEAR_FLOWER_IN_HIVE = redPoseFactory.of(15.5, 48, 180);
+
+        /** lineupToNearFlower() ending at NEAR_FLOWER_IN_HIVE (13 in). */
+        public static Path lineupToNearFlowerHive() {
+            return line(NEAR_FLOWER_LINEUP, NEAR_FLOWER_IN_HIVE).constant(FACING_RED_WALL);
+        }
+
+        /** nearFlowerToLineup() starting at NEAR_FLOWER_IN_HIVE. */
+        public static Path nearFlowerToLineupHive() {
+            return line(NEAR_FLOWER_IN_HIVE, NEAR_FLOWER_LINEUP).constant(FACING_RED_WALL);
         }
 
         /** From the near flower lineup spot to the far shoot pose (about 74 in): nearly straight up the field at x 24-28,
@@ -292,12 +356,53 @@ public class Paths {
                     .until(1, Interpolator.constant(FACING_DOWN)));
         }
 
+        // Red Garden with Hive only (Dec 10): a partner that cannot move may sit in the 18 in square just below the
+        // red LOADING ZONE (x 0-18, y 76.3-94.3). The Red HIVE frame is on the other side (x from 46, y 51-90), so
+        // the gap is 28 in wide and the 18 in robot is 25.5 in across its corners. This control point bows the drive
+        // out to x 32 between y 68 and y 90, the middle of the gap.
+        private static final Pose lineupToFarShootClearControl = redPoseFactory.of(38, 80, 0);
+
+        /** nearFlowerLineupToFarShoot() for Red Garden with Hive, keeping out of the square below the LOADING ZONE
+         *  (about 76 in). The robot does its turning before and after the gap and goes through it square, facing the
+         *  field centre: sides at x 23 and 41, 5 in clear of the square and of the HIVE frame. Heading by fraction:
+         *    0 - 15 %    180 -> 90
+         *    15 - 30 %   90 -> 0      (done at y 68, before the front reaches the square at y 76.3)
+         *    30 - 70 %   holds 0      (y 68 to 97.5)
+         *    70 - 90 %   0 -> -90
+         *    90 - 100 %  holds -90 into FAR. */
+        public static Path nearFlowerLineupToFarShootClear() {
+            return curve(NEAR_FLOWER_LINEUP, lineupToFarShootClearControl, FAR).heading(Interpolator.piecewise()
+                    .until(0.15, Interpolator.linear(FACING_RED_WALL, FACING_UP))
+                    .until(0.3, Interpolator.linear(FACING_UP, FACING_ACROSS))
+                    .until(0.7, Interpolator.constant(FACING_ACROSS))
+                    .until(0.9, Interpolator.linear(FACING_ACROSS, FACING_DOWN))
+                    .until(1, Interpolator.constant(FACING_DOWN)));
+        }
+
         /** From the far shoot pose into the far flower: the same tuned curve as pickupFarFlower() (about 36 in). */
         public static Path farShootToFarFlower() {
             return pickupFarFlower();
         }
 
         // The fifth path, from the far flower to the parking zone, is farFlowerToPark() above.
+
+        // ---- Park and shoot (Dec 9, Red Garden with Hive): the far flower balls are not shot from the flower, where
+        // the turret cannot reach the CELL. The robot backs out to a spot that is both a park and a shooting spot. ----
+        /** In the top corner of the red LOADING ZONE (x 0-11, y 94.3-117.9) and facing -90 like FAR. The 18 in robot
+         *  covers x 6-24, y 109-127: 5 in by 9 in of it is inside the zone, 6 in clear of the red wall and 14 in clear
+         *  of the far wall. The launcher is then 39.9 in across and 35.7 in along from the far CELL, between the tuned
+         *  shot-map rows (43.3, 37.8) and (33.0, 34.4), so the map gives about 1340. This is the TOP half of the zone;
+         *  PARK above is in the bottom half. */
+        public static final Pose PARK_SHOOT = redPoseFactory.of(15, 118, -90);
+
+        /** Back out of the far flower to PARK_SHOOT: farFlowerToFar() with this end. Backs straight out at 90 for the
+         *  first 30 %, then turns to -90 through 0 (facing the field centre). */
+        public static Path farFlowerToParkShoot() {
+            return curve(FAR_FLOWER, farFlowerControl, PARK_SHOOT).heading(Interpolator.piecewise()
+                    .until(0.3, Interpolator.constant(FACING_UP))
+                    .until(0.65, Interpolator.linear(FACING_UP, FACING_ACROSS))
+                    .until(1, Interpolator.linear(FACING_ACROSS, FACING_DOWN)));
+        }
     }
     public static class RedFlowerPaths {
 
