@@ -28,6 +28,16 @@ public class FollowerPoseSource implements PoseSource {
     @Override
     public double getHeading() { return follower.pose().heading(); }
 
+    // The Follower's own velocity estimate (Pedro 3: field inches per second and radians per second).
+    @Override
+    public double getVelocityX() { return follower.velocity() == null ? 0 : follower.velocity().vx; }
+
+    @Override
+    public double getVelocityY() { return follower.velocity() == null ? 0 : follower.velocity().vy; }
+
+    @Override
+    public double getHeadingVelocity() { return follower.velocity() == null ? 0 : follower.velocity().omega; }
+
     @Override
     public Alliance getAlliance() { return alliance; }
 

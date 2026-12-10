@@ -75,6 +75,13 @@ public class ShooterSubsystem extends Subsystem {
     public void setVelocityTrim(double ticksPerSec) { velocityTrim = ticksPerSec; }
     public double getVelocityTrim() { return velocityTrim; }
 
+    /**
+     * Shoot-while-moving, the OpMode's switch: false turns the compensation off until set true again; can be called
+     * at any time. It only matters while the feature is compiled in (AutoAimSubsystem.SHOOT_WHILE_MOVING).
+     */
+    public void setMovingCompensationEnabled(boolean enabled) { autoAim.setMovingCompensationEnabled(enabled); }
+    public boolean isMovingCompensationEnabled() { return autoAim.isMovingCompensationEnabled(); }
+
     // ---- Status ----
 
     /** The flywheel is being asked to spin. */

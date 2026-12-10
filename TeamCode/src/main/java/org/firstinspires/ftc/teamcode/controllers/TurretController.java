@@ -51,6 +51,17 @@ import com.cdarobotics.cdalib.controllers.Controller;
  * command across to the far edge of that dead zone, or the servo just switches off and the turret sits there. So
  * the floor for a push is never less than what puts the total command at servoDeadPower in the push direction.
  *
+ * Tracking a moving target (Dec 10 2026, for shoot-while-moving): everything above is built to ARRIVE at a target
+ * that stands still. Chasing an aim that sweeps at 30-90 deg/s (a robot driving past the CELL) it cut the power,
+ * coasted and pushed again, and trailed by the servo's delay: 5-15 deg behind, never on target. So while the target
+ * itself is moving faster than trackMinRate the output is instead
+ *     the power that turns the turret at the target's own speed (trackDeadPower + speed / trackSpeedPerPower)
+ *   + trackKP x (the predicted error + target speed x trackLeadSec)
+ * with no integral, no coast band and no cut. (trackLeadSec is 0: with the speed fed forward the turret keeps
+ * pace without a steady lag, and a lead just ran it that far ahead of the target.) Measured with the flywheel on:
+ * typical error 1.2-1.5 deg at 40 and 80 deg/s, against 3 and 12.7 deg before. The output is never allowed to turn against the target's direction (it drops to the feedforward
+ * alone). When the target stops, the rules above take over again and settle it.
+ *
  * No power against fast motion (Dec 10 2026): while the turret is turning faster than noReverseRate, an output that
  * opposes the motion is replaced by a power cut. The rule above only covers the approach; after the turret had
  * crossed the target at speed, P on the predicted error commanded a hard reverse (-0.33 at 230 deg/s). A reversal
@@ -75,6 +86,10 @@ public class TurretController extends Controller {
     private double iFloorPower = 0.085;
     private double iReverseFloorPower = 0.085;   // floor when pushing against the last move; see the class comment
     private double servoDeadPower = 0;           // total command the fast part always reaches, in the push direction; 0 = not used
+    private double trackMinRate = 0;             // deg/s the target must move to switch to tracking; 0 = never track
+    private double trackDeadPower = 0.065, trackSpeedPerPower = 1000, trackLeadSec = 0, trackKP = 0.010;
+    private double targetRate = 0;               // filtered d(target)/dt, deg/s
+    private boolean tracking = false;
     private int lastMoveDir = 0;                 // +1 / -1: the way the turret last really moved
     private double iSlowRate = 0.15;
     private double iMaxRateDegPerSec = 40;   // the integral only builds while the turret is slower than this
@@ -120,6 +135,26 @@ public class TurretController extends Controller {
         return this;
     }
 
+    /**
+     * Tracking of a moving target; see the class comment.
+     * @param minRate deg/s of target motion that switches tracking on (off again below half of it); 0 = never
+     * @param deadPower power at which the turret just starts to turn; @param speedPerPower deg/s gained per unit of power above that
+     * @param leadSec how far ahead of the target to aim, s; @param kP power per degree of error while tracking
+     */
+    public TurretController setTracking(double minRate, double deadPower, double speedPerPower, double leadSec, double kP) {
+        this.trackMinRate = minRate;
+        this.trackDeadPower = deadPower;
+        this.trackSpeedPerPower = Math.max(1, speedPerPower);
+        this.trackLeadSec = leadSec;
+        this.trackKP = kP;
+        return this;
+    }
+
+    /** True while the output is following a moving target rather than arriving at a still one. */
+    public boolean isTracking() { return tracking; }
+    /** Filtered speed of the target itself, deg/s. */
+    public double getTargetRate() { return targetRate; }
+
     /** @param floorPower integral builds fast up to this when pushing the way the turret last moved;
      *  @param reverseFloorPower the same when pushing back the other way; @param slowRate power per second beyond it. */
     public TurretController setIntegralShape(double floorPower, double reverseFloorPower, double slowRate, double servoDeadPower) {
@@ -144,6 +179,8 @@ public class TurretController extends Controller {
         errorAccel = 0;
         integral = 0;
         secondary = false;
+        targetRate = 0;
+        tracking = false;
     }
 
     /** Drop the integral only (the turret has settled; keep tracking the rates). */
@@ -163,7 +200,8 @@ public class TurretController extends Controller {
         if (hasPrev && dt > 1e-4) {
             double dCurrent = current - prevCurrent;
             double dTarget = target - prevTarget;
-            if (Math.abs(dTarget) > targetStepDeg) dTarget = 0;   // a jump is a new step, not target motion
+            if (Math.abs(dTarget) > targetStepDeg) { dTarget = 0; targetRate = 0; }   // a jump is a new step, not target motion
+            targetRate = 0.6 * targetRate + 0.4 * dTarget / dt;
             // A reading that implies an impossible speed is a sensor glitch, not motion: keep the previous rates.
             // (The look-ahead multiplies the rate, so one bad sample would otherwise swing the output hard.)
             if (Math.abs(dCurrent) <= maxPlausibleDegPerSec * dt) {
@@ -176,7 +214,11 @@ public class TurretController extends Controller {
             rate = 0;
             errorRate = 0;
             errorAccel = 0;
+            targetRate = 0;
         }
+        if (trackMinRate <= 0) tracking = false;
+        else if (tracking) { if (Math.abs(targetRate) < 0.5 * trackMinRate) tracking = false; }
+        else if (Math.abs(targetRate) >= trackMinRate) tracking = true;
         prevCurrent = current;
         prevTarget = target;
         if (Math.abs(rate) > 8) lastMoveDir = rate > 0 ? 1 : -1;   // 8 deg/s: clear of sensor noise and backlash hops
@@ -186,6 +228,20 @@ public class TurretController extends Controller {
         if (accelLeadSec > 0 && errorAccel * errorRate > 0) closing += accelLeadSec * errorAccel;
         double predicted = error + leadSec * closing;
         if (stopDecel > 0) predicted += closing * Math.abs(closing) / (2 * stopDecel);
+
+        if (tracking) {
+            // Follow the moving target: its own speed as feedforward, plus a gentle pull on the error, aimed a
+            // little ahead. errorRate is near 0 once the turret is keeping pace, so this "predicted" is error + damping.
+            double dir = Math.signum(targetRate);
+            double pace = dir * (trackDeadPower + Math.abs(targetRate) / trackSpeedPerPower);
+            double out = pace + trackKP * (error + leadSec * errorRate + targetRate * trackLeadSec);
+            if (out * dir < 0) out = 0;   // ahead of the target: wait for it, never turn back against it
+            integral = 0;
+            prevError = error;
+            hasPrev = true;
+            secondary = false;
+            return out + feedforward;
+        }
         if (!hasPrev) prevError = error;
         hasPrev = true;
 

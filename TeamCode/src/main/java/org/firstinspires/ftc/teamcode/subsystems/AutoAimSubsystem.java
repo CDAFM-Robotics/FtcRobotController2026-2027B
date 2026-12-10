@@ -115,6 +115,129 @@ public class AutoAimSubsystem extends Subsystem {
     public static double dist1 = 33, dist2 = 44, dist3 = 50, dist4 = 55, dist5 = 60;
     public static double pollenVel1 = 1300, pollenVel2 = 1320, pollenVel3 = 1340, pollenVel4 = 1380, pollenVel5 = 1440;
 
+    // ---- Shoot while moving (added Dec 10 2026) ----
+    // A ball fired from a moving robot keeps the robot's velocity, so aiming straight at the CELL misses by
+    // (robot speed x flight time): about 23 in for a robot crossing at 40 in/s from 50 in away. With this on, the aim
+    // and the flywheel speed are worked out for a VIRTUAL launcher position: where the launcher is, moved on by its
+    // velocity times the flight time. Aiming from there at the CELL points the turret back against the motion by
+    // just the amount the ball will drift, and the shot map is read at that position, so driving toward the CELL
+    // gets the speed of a closer shot. Which CELL is targeted and the no-aim zone still go by the real position.
+    //
+    // There are exactly two controls:
+    //  1. SHOOT_WHILE_MOVING below: set here in the source and compiled in (final, so it is not in Panels). false =
+    //     the feature does not exist: the aim is exactly what it was before Dec 10, whatever an OpMode calls.
+    //  2. setMovingCompensationEnabled(boolean): called by an OpMode, at any time, to turn the compensation off and
+    //     on again while it runs. Every OpMode starts with it on.
+    // Dec 10: true for the first field test of the feature. NOT yet tested with balls.
+    public static final boolean SHOOT_WHILE_MOVING = true;
+    // Horizontal speed of the ball in flight, inches per second; flight time = distance / this. 87 comes from the
+    // Dec 5 trajectory model (launch 0.40 m up at 65 deg, into the opening about 1.5 m up, on the way down), which
+    // gives 2.19-2.26 m/s over 35-57 in. NOT measured. Tune it with live shots: balls landing behind the direction
+    // of travel means the lead is too small, so lower this.
+    public static double ballSpeedInPerSec = 87;
+    // Extra time, on top of the flight, between working out the aim and the ball leaving (the turret answers about
+    // 0.1 s late; the ball also takes time through the shooter). 0 until measured.
+    public static double releaseLatencySec = 0.0;
+    // Slower than BOTH of these, the robot counts as standing still and nothing is compensated, so sensor noise on
+    // a parked robot cannot move the aim.
+    public static double movingMinSpeedInPerSec = 3;
+    public static double movingMinTurnDegPerSec = 10;
+    public static double movingVelocityFilter = 0.5;   // smoothing of the measured velocity: 0 = none, toward 1 = heavier
+    public static double movingMaxLeadIn = 30;         // the virtual launcher is never moved farther than this
+
+    private boolean movingCompensationEnabled = true;  // the OpMode's own switch; see setMovingCompensationEnabled
+    private double filteredVx = 0, filteredVy = 0, filteredOmega = 0;
+    private boolean velocityFilterStarted = false;
+    private double leadX = 0, leadY = 0, leadHeading = 0;   // this loop's shift of the launcher (in) and of the heading (rad)
+    private long leadNs = 0;                                 // when they were worked out; 0 = never
+    private final StringBuilder leadLog = new StringBuilder(120);
+
+    /**
+     * The OpMode's switch for shoot-while-moving: false turns the compensation off until it is set true again, and
+     * can be called at any time while the OpMode runs. It only matters when the feature is compiled in
+     * ({@link #SHOOT_WHILE_MOVING} = true); otherwise there is never any compensation. Starts true.
+     */
+    public void setMovingCompensationEnabled(boolean enabled) {
+        movingCompensationEnabled = enabled;
+        if (!enabled) { leadX = 0; leadY = 0; leadHeading = 0; }
+    }
+
+    public boolean isMovingCompensationEnabled() { return movingCompensationEnabled; }
+
+    /** Both switches on, the pose known and the robot moving fast enough that the aim is being shifted right now. */
+    public boolean isMovingCompensationActive() {
+        if (!SHOOT_WHILE_MOVING || !movingCompensationEnabled || !isAvailable()) return false;
+        refreshLead();
+        return leadX != 0 || leadY != 0 || leadHeading != 0;
+    }
+
+    /** How far the virtual launcher is from the real one (in); 0 when not compensating. */
+    public double getMovingLeadIn() { refreshLead(); return Math.hypot(leadX, leadY); }
+
+    /** Works out this loop's lead from the pose source's velocity. Called from update(). */
+    private void computeLead(boolean filter) {
+        leadNs = System.nanoTime();
+        leadX = 0; leadY = 0; leadHeading = 0;
+        if (!SHOOT_WHILE_MOVING || !movingCompensationEnabled || !isAvailable()) { velocityFilterStarted = false; return; }
+
+        double vx = pose.getVelocityX(), vy = pose.getVelocityY(), omega = pose.getHeadingVelocity();
+        if (Double.isNaN(vx) || Double.isNaN(vy) || Double.isNaN(omega)) return;
+        if (filter) {
+            double a = velocityFilterStarted ? Math.max(0, Math.min(0.95, movingVelocityFilter)) : 0;
+            filteredVx = a * filteredVx + (1 - a) * vx;
+            filteredVy = a * filteredVy + (1 - a) * vy;
+            filteredOmega = a * filteredOmega + (1 - a) * omega;
+            velocityFilterStarted = true;
+            vx = filteredVx; vy = filteredVy; omega = filteredOmega;
+        }
+        if (Math.hypot(vx, vy) < movingMinSpeedInPerSec && Math.abs(Math.toDegrees(omega)) < movingMinTurnDegPerSec) return;
+
+        // The launcher sits off the robot's centre, so turning moves it too: v = v_robot + omega x r.
+        double rx = pivotX() - pose.getX(), ry = pivotY() - pose.getY();
+        double vlx = vx - omega * ry, vly = vy + omega * rx;
+
+        double ballSpeed = Math.max(20, ballSpeedInPerSec);
+        double px = pivotX(), py = pivotY(), lx = 0, ly = 0;
+        for (int pass = 0; pass < 2; pass++) {   // the flight time depends on the distance from the shifted position
+            double t = Math.hypot(getTargetX() - (px + lx), getTargetY() - (py + ly)) / ballSpeed + releaseLatencySec;
+            lx = vlx * t;
+            ly = vly * t;
+            double len = Math.hypot(lx, ly);
+            if (len > movingMaxLeadIn && len > 0) { lx *= movingMaxLeadIn / len; ly *= movingMaxLeadIn / len; }
+        }
+        leadX = lx;
+        leadY = ly;
+        leadHeading = omega * releaseLatencySec;
+
+        leadLog.setLength(0);
+        leadLog.append("t_ms=").append(leadNs / 1_000_000L)
+               .append(" vx=").append(Math.round(vx * 10) / 10.0).append(" vy=").append(Math.round(vy * 10) / 10.0)
+               .append(" omega_deg=").append(Math.round(Math.toDegrees(omega) * 10) / 10.0)
+               .append(" lead_x=").append(Math.round(lx * 10) / 10.0).append(" lead_y=").append(Math.round(ly * 10) / 10.0)
+               .append(" aim_shift_deg=").append(Math.round(getMovingAimShiftDeg() * 10) / 10.0);
+        android.util.Log.d("ShotLead", leadLog.toString());
+    }
+
+    /** Uses update()'s lead; if update() is not being called (or not yet), works one out from the raw velocity. */
+    private void refreshLead() {
+        if (leadNs == 0 || System.nanoTime() - leadNs > 200_000_000L) computeLead(false);
+    }
+
+    /** How many degrees the compensation is turning the aim (+ = counterclockwise); 0 when not compensating. */
+    public double getMovingAimShiftDeg() {
+        if (leadX == 0 && leadY == 0 && leadHeading == 0) return 0;
+        double direct = Math.atan2(getTargetY() - pivotY(), getTargetX() - pivotX());
+        double shifted = Math.atan2(getTargetY() - (pivotY() + leadY), getTargetX() - (pivotX() + leadX)) - leadHeading;
+        double d = Math.toDegrees(shifted - direct) % 360.0;
+        if (d > 180) d -= 360;
+        if (d <= -180) d += 360;
+        return d;
+    }
+
+    /** Launcher x to aim and pick the speed from: the real one, moved on by the lead while shooting on the move. */
+    private double aimPivotX() { refreshLead(); return pivotX() + leadX; }
+    private double aimPivotY() { refreshLead(); return pivotY() + leadY; }
+
     public enum CellSide { AUDIENCE, FAR }
 
     private final PoseSource pose;
@@ -160,7 +283,7 @@ public class AutoAimSubsystem extends Subsystem {
 
     /** Distance (in) from the turret pivot to the CELL, at the robot's current pose. */
     public double getPollenDistance() {
-        return Math.hypot(getTargetX() - pivotX(), getTargetY() - pivotY());
+        return Math.hypot(getTargetX() - aimPivotX(), getTargetY() - aimPivotY());
     }
 
     /**
@@ -170,8 +293,8 @@ public class AutoAimSubsystem extends Subsystem {
      */
     public double getTurretTargetDeg() {
         if (!isAvailable()) return Double.NaN;
-        double bearing = Math.atan2(getTargetY() - pivotY(), getTargetX() - pivotX());
-        double deg = Math.toDegrees(bearing - pose.getHeading()) - turretZeroDirectionDeg;
+        double bearing = Math.atan2(getTargetY() - aimPivotY(), getTargetX() - aimPivotX());
+        double deg = Math.toDegrees(bearing - pose.getHeading() - leadHeading) - turretZeroDirectionDeg;
         deg %= 360.0;
         if (deg > 180) deg -= 360;
         if (deg <= -180) deg += 360;
@@ -195,7 +318,7 @@ public class AutoAimSubsystem extends Subsystem {
      */
     public double getShotDx() {
         if (!isAvailable()) return Double.NaN;
-        double d = pivotX() - getTargetX();
+        double d = aimPivotX() - getTargetX();
         return pose.getAlliance() == Alliance.BLUE ? d : -d;
     }
 
@@ -205,7 +328,7 @@ public class AutoAimSubsystem extends Subsystem {
      */
     public double getShotDy() {
         if (!isAvailable()) return Double.NaN;
-        double d = pivotY() - getTargetY();
+        double d = aimPivotY() - getTargetY();
         return getTargetCell() == CellSide.AUDIENCE ? -d : d;
     }
 
@@ -251,7 +374,12 @@ public class AutoAimSubsystem extends Subsystem {
     public void start() { }
 
     @Override
-    public void update() { }   // nothing to do each loop: the getters compute from the current pose
+    public void update() {
+        // The getters compute from the current pose; the only per-loop work is the shoot-while-moving lead, which
+        // is compiled out when SHOOT_WHILE_MOVING is false.
+        if (SHOOT_WHILE_MOVING) computeLead(true);
+        else { leadX = 0; leadY = 0; leadHeading = 0; leadNs = 0; velocityFilterStarted = false; }
+    }
 
     private String cellName() {
         return (pose.getAlliance() == Alliance.BLUE ? "BLUE " : "RED ") + getTargetCell() + " CELL";
@@ -268,6 +396,11 @@ public class AutoAimSubsystem extends Subsystem {
         telemetry.addData("Pollen dist / base vel", "%.1f in / %.0f", getPollenDistance(), getPollenBaseVelocity());
         telemetry.addData("Shot dx / dy", "%.1f / %.1f in  (%s)", getShotDx(), getShotDy(),
                 isUsingShotMap() ? String.format("2D map, nearest entry %.0f in away", getShotMapNearestIn()) : "2D map empty: distance table");
+        if (SHOOT_WHILE_MOVING) {
+            if (!movingCompensationEnabled) telemetry.addLine("Shoot while moving: switched off by the OpMode");
+            else telemetry.addData("Shoot while moving", "lead %.1f in, aim %+.1f deg%s", getMovingLeadIn(), getMovingAimShiftDeg(),
+                    isMovingCompensationActive() ? "" : "  (standing still)");
+        }
         telemetry.addData("Turret aim", "%.1f deg%s", getTurretTargetDeg(),
                 isTurretTargetInRange() ? "" : "  OUT OF TURRET RANGE - turn the robot");
     }

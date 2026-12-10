@@ -101,6 +101,14 @@ public class LocalizerSubsystem extends Subsystem implements PoseSource {
     /** Heading in radians */
     public double getHeading() { return pinpoint.getHeading(); }
 
+    /** Field velocity in inches per second and radians per second, straight from the Pinpoint (same frame as the pose). */
+    @Override
+    public double getVelocityX() { return pinpoint.getXVelocity(); }
+    @Override
+    public double getVelocityY() { return pinpoint.getYVelocity(); }
+    @Override
+    public double getHeadingVelocity() { return pinpoint.getHeadingVelocity(); }
+
     /** Null until set by PoseStorage or the alliance buttons. */
     public Alliance getAlliance() { return alliance; }
 

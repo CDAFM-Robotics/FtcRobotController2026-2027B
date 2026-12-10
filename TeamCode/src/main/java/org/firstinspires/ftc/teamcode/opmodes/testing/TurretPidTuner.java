@@ -42,7 +42,11 @@ import java.io.IOException;
  *       maxPower, toleranceDeg, integralFloorPower, integralReverseFloorPower, integralBandFloorPower,
  *       integralSlowRate, servoDeadPower, springBandZonePower,
  *       springCompensation (true/false), springAngles and springPowers (comma-separated, same length),
- *       springHoldScale, stopDecel, accelLeadSec, noReverseRate, restSec, rampRate, rampMax, breakDeg.
+ *       springHoldScale, sweepRate, trackMinRate, trackDeadPower, trackSpeedPerPower, trackLeadSec, trackKP, stopDecel, accelLeadSec, noReverseRate, restSec, rampRate, rampMax, breakDeg.
+ *
+ * mode=sweep moves the target smoothly instead of stepping it: from each angle in "steps" to the next at sweepRate
+ * degrees per second, then holding there for "hold" seconds. For checking how the turret follows a moving aim
+ * (shoot-while-moving). The log's phase column is 1 while the target is moving and 0 while it holds.
  *
  * mode=hold applies each of "holdPowers" for restSec at each angle in "steps" (positioning closed loop for "hold"
  * seconds before each one), to find the power that just stops the band pulling the turret back. Phase column: 0
@@ -84,6 +88,8 @@ public class TurretPidTuner extends OpMode {
     private boolean openLoop = false;
     private boolean breakaway = false;
     private boolean holdMode = false;
+    private boolean sweepMode = false;
+    private double sweepRate = 40, sweepFrom = 0;
     private double[] holdPowers = new double[0];
     private int holdIndex = 0;
     private long servoRestart = Long.MIN_VALUE;
@@ -178,7 +184,9 @@ public class TurretPidTuner extends OpMode {
                 status = "run " + activeRun + " ABORTED";
                 finishRun();
             } else {
-                if (holdMode) {
+                if (sweepMode) {
+                    runSweep(now);
+                } else if (holdMode) {
                     runHold(now);
                 } else if (breakaway) {
                     runBreakaway(now);
@@ -189,7 +197,7 @@ public class TurretPidTuner extends OpMode {
                 if (stepIndex >= steps.length) {
                     status = "run " + activeRun + " done, " + n + " samples";
                     finishRun();
-                } else if (breakaway || holdMode) {
+                } else if (breakaway || holdMode || sweepMode) {
                     // commanded in runBreakaway() / runHold()
                 } else if (openLoop) {
                     turret.setManualPower(steps[stepIndex]);
@@ -225,7 +233,7 @@ public class TurretPidTuner extends OpMode {
             sPower[n] = (float) turret.getPower();
             sStage[n] = (byte) (turret.isSecondaryStage() ? 2 : 1);
             sStep[n] = (short) stepIndex;
-            sPhase[n] = (byte) (breakaway || holdMode ? phase : 0);
+            sPhase[n] = (byte) (breakaway || holdMode || sweepMode ? phase : 0);
             sFly[n] = (short) flywheel.getLastVelocity();
             n++;
         }
@@ -245,6 +253,22 @@ public class TurretPidTuner extends OpMode {
         flywheel.setVelocity(0);
         flywheel.update();
         turret.stop();
+    }
+
+    /** One loop of sweep mode: the target glides from the previous waypoint to steps[stepIndex], then holds. */
+    private void runSweep(long now) {
+        if (stepIndex >= steps.length) return;
+        double t = (now - stepStartNs) / 1e9;
+        double to = steps[stepIndex], span = Math.abs(to - sweepFrom);
+        double rate = Math.max(1, sweepRate);
+        double moved = Math.min(span, rate * t);
+        phase = moved < span ? 1 : 0;
+        turret.setTargetDeg(sweepFrom + Math.signum(to - sweepFrom) * moved);
+        if (t >= span / rate + holdSec) {
+            sweepFrom = to;
+            stepIndex++;
+            stepStartNs = now;
+        }
     }
 
     /** One loop of hold mode: position, then apply holdPowers[holdIndex] for restSec; next power, then next angle. */
@@ -337,7 +361,13 @@ public class TurretPidTuner extends OpMode {
                 switch (k) {
                     case "run": run = Long.parseLong(v); break;
                     case "hold": holdSec = Double.parseDouble(v); break;
-                    case "mode": openLoop = v.equalsIgnoreCase("open"); breakaway = v.equalsIgnoreCase("breakaway"); holdMode = v.equalsIgnoreCase("hold"); break;
+                    case "mode": openLoop = v.equalsIgnoreCase("open"); breakaway = v.equalsIgnoreCase("breakaway"); holdMode = v.equalsIgnoreCase("hold"); sweepMode = v.equalsIgnoreCase("sweep"); break;
+                    case "sweepRate": sweepRate = Double.parseDouble(v); break;
+                    case "trackMinRate": TurretSubsystem.trackMinRateDegPerSec = Double.parseDouble(v); break;
+                    case "trackDeadPower": TurretSubsystem.trackDeadPower = Double.parseDouble(v); break;
+                    case "trackSpeedPerPower": TurretSubsystem.trackSpeedPerPower = Double.parseDouble(v); break;
+                    case "trackLeadSec": TurretSubsystem.trackLeadSec = Double.parseDouble(v); break;
+                    case "trackKP": TurretSubsystem.trackKP = Double.parseDouble(v); break;
                     case "holdPowers": holdPowers = parseList(v); break;
                     case "servoRestart": {
                         long r = Long.parseLong(v);
@@ -408,6 +438,7 @@ public class TurretPidTuner extends OpMode {
             n = 0;
             if (holdMode && holdPowers.length == 0) { status = "mode=hold needs holdPowers"; return; }
             stepIndex = 0;
+            sweepFrom = turret.getAngleDeg();
             holdIndex = 0;
             phase = 0;
             runStartNs = stepStartNs = phaseStartNs = System.nanoTime();

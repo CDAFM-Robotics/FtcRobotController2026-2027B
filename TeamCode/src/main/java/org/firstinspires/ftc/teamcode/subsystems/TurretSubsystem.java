@@ -62,6 +62,21 @@ public class TurretSubsystem extends Subsystem {
     public static double stopDecelDegPerSec2 = 2600; // how fast the turret sheds speed once the power is cut; adds v^2/(2*this) to the look-ahead. 0 = off
     public static double accelLeadSec = 0.08;         // while the turret is speeding up, plan with rate + this * acceleration. 0 = off
     public static double noReverseRateDegPerSec = 60; // faster than this, never power against the motion (cut instead). 0 = off
+    // Following a moving aim (shoot-while-moving); see TurretController. While the target itself moves faster than
+    // trackMinRateDegPerSec the loop drives the turret at the target's speed instead of stopping and re-starting.
+    // 0 = never (the loop as it was before this was added).
+    public static double trackMinRateDegPerSec = 10;
+    // Measured Dec 10 with the tuner's sweep mode, flywheel on: a turret already turning keeps 40 deg/s at about 0.105
+    // power and 80 deg/s at about 0.145, i.e. speed = 1000 x (power - 0.065). (Less than it takes to START it
+    // moving, which is about 0.12.)
+    public static double trackDeadPower = 0.065;
+    public static double trackSpeedPerPower = 1000;
+    // Aim this far ahead of the moving target. 0: with the speed fed forward there is no steady lag to make up, and a
+    // lead of 0.12 s simply ran the turret that far ahead (10 deg at 80 deg/s).
+    public static double trackLeadSec = 0;
+    // Power per degree of error while tracking. 0.010 gave a typical error of 1.2-1.5 deg at 40 and 80 deg/s; 0.016
+    // and 0.024 swung back and forth (the servo's delay), 0.005 trailed by about 2.7 deg.
+    public static double trackKP = 0.010;
     public static double coastBandDeg = 0.5;       // predicted error inside this: power off, roll in
     public static double settleRateDegPerSec = 15; // on target only once slower than this
     public static double maxPower = 0.8;
@@ -287,6 +302,8 @@ public class TurretSubsystem extends Subsystem {
     /** The rubber-band balance power included in getPower() this loop. */
     public double getSpringPower() { return springPower; }
     /** True while the secondary (precise) PID gains are in use. */
+    /** True while the loop is following a moving target (see trackMinRateDegPerSec). */
+    public boolean isTracking() { return controller.isTracking(); }
     public boolean isSecondaryStage() { return controller.isSecondary(); }
 
     /** Homed, holding a target, and within toleranceDeg of it. */
@@ -353,10 +370,12 @@ public class TurretSubsystem extends Subsystem {
                 controller.setIntegralShape(bandTight ? integralBandFloorPower : integralFloorPower,
                         bandTight ? integralBandFloorPower : integralReverseFloorPower, integralSlowRate, servoDeadPower);
                 controller.setBraking(stopDecelDegPerSec2, accelLeadSec, noReverseRateDegPerSec);
+                controller.setTracking(trackMinRateDegPerSec, trackDeadPower, trackSpeedPerPower, trackLeadSec, trackKP);
                 controller.setTarget(targetDeg);
                 double ff = pulsed(springPowerAt(angle.getAngleDeg()));
                 controller.setFeedforward(ff);
                 double out = controller.update(angle.getAngleDeg(), dt);   // always run: keeps the rate estimates fresh
+                if (controller.isTracking()) settled = false;   // a moving target is never "arrived at"
                 if (settled) {
                     controller.clearIntegral();
                     springPower = springHoldScale * ff;
@@ -398,6 +417,7 @@ public class TurretSubsystem extends Subsystem {
               .append(" power=").append(Math.round(power * 1000) / 1000.0)
               .append(" band=").append(Math.round(springPower * 1000) / 1000.0)
               .append(" settled=").append(settled ? 1 : 0)
+              .append(" tracking=").append(controller.isTracking() ? 1 : 0)
               .append(" on_target=").append(isOnTarget() ? 1 : 0);
             android.util.Log.d("TurretLoop", sb.toString());
         }

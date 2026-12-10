@@ -15,6 +15,13 @@ public interface PoseSource {
     double getHeading();
     Alliance getAlliance();
 
+    // Robot velocity on the field, for shoot-while-moving (AutoAimSubsystem.SHOOT_WHILE_MOVING). Same frame as the
+    // pose: inches per second along field x and y, and radians per second counterclockwise. A source that cannot
+    // tell returns 0, and the aim is then simply not compensated.
+    default double getVelocityX() { return 0; }
+    default double getVelocityY() { return 0; }
+    default double getHeadingVelocity() { return 0; }
+
     /** Position, heading and alliance all known: what auto-aim needs before it produces a velocity. */
     boolean isPoseKnown();
 }

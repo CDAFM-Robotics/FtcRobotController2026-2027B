@@ -172,7 +172,9 @@ public class LauncherSubsystem extends Subsystem {
         panelsTelemetry.addData("Pollen Actual Velocity", pollenActual);
         panelsTelemetry.addData("Pollen Power", pollenLauncherMotor.getLastOutput());
         panelsTelemetry.addData("Battery V", pollenLauncherMotor.getBatteryVoltage());
-        if (panelsTelemetry.getShouldUpdateLines()) panelsTelemetry.update(telemetry);
+        // Panels only. Until Dec 10 this was update(telemetry), which also copied these four lines to the Driver
+        // Station, where they flickered under the two steady lines above and said the same thing.
+        if (panelsTelemetry.getShouldUpdateLines()) panelsTelemetry.update();
 
         // Per-loop record for offline analysis. Pollen keys unchanged (the log parsers rely on them); nectar_* keys
         // dropped with the Nectar wheel. Built without String.format; cadence from Panels.
