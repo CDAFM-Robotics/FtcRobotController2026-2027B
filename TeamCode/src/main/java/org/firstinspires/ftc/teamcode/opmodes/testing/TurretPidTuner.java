@@ -4,7 +4,12 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+
+import org.firstinspires.ftc.teamcode.devices.FlywheelMotorDevice;
 import org.firstinspires.ftc.teamcode.devices.FusedTurretAngleSource;
+import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.TurretSubsystem;
 
 import java.io.BufferedReader;
@@ -19,30 +24,54 @@ import java.io.IOException;
  * While running it watches /sdcard/FIRST/turret_pid.txt (key=value lines). Each time the "run" number in that file
  * changes it copies the gains into TurretSubsystem, steps the turret through "steps" (comma-separated target angles,
  * each held for "hold" seconds), records every loop, and writes /sdcard/FIRST/turret_pid_log.csv
- * (run,t,target,angle,power,stage). Then it returns to 0 and waits for the next run number.
+ * (run,t,target,angle,power,stage,step,phase,fly). Then it returns to 0 and waits for the next run number.
  *
  * mode=open makes "steps" raw servo powers instead of angles (open loop, for measuring the servo's response).
  * loopMs pads each loop to that period, so the gains are tuned at the loop rate of the real TeleOp (about 20 ms)
  * rather than this OpMode's bare 5 ms.
  *
+ * mode=breakaway measures the rubber band on the wire umbilical (Dec 10 2026). "steps" are angles. At each one the
+ * turret is positioned closed loop for "hold" seconds, left unpowered for restSec (does the band pull it back?), then
+ * the power is ramped up from 0 at rampRate per second until the turret has moved breakDeg (or the power reaches
+ * rampMax); then the same again with the power ramped the other way. The log's phase column says which part each
+ * sample belongs to: 0 positioning, 1 rest, 2 ramp counterclockwise (+), 3 positioning, 4 rest, 5 ramp clockwise (-).
+ * The power that balances the band at that angle is midway between the two breakaway powers.
+ *
  * Keys: run, mode, loopMs, steps, hold, primaryKP, primaryKI, primaryKD, secondaryKP, secondaryKI, secondaryKD,
  *       secondarySwitchDeg, integralMaxPower, derivativeFilter, leadSec, coastBandDeg, settleRateDegPerSec,
- *       maxPower, toleranceDeg.
+ *       maxPower, toleranceDeg, integralFloorPower, integralReverseFloorPower, integralBandFloorPower,
+ *       integralSlowRate, servoDeadPower, springBandZonePower,
+ *       springCompensation (true/false), springAngles and springPowers (comma-separated, same length),
+ *       springHoldScale, stopDecel, accelLeadSec, noReverseRate, restSec, rampRate, rampMax, breakDeg.
  *
- * Only the turret moves. Start with the turret near mechanical zero. gamepad1 B (Circle) aborts the current run.
+ * mode=hold applies each of "holdPowers" for restSec at each angle in "steps" (positioning closed loop for "hold"
+ * seconds before each one), to find the power that just stops the band pulling the turret back. Phase column: 0
+ * positioning, 10 + the index of the power while it is applied.
+ *
+ * servoRestart=<number>: each time the number changes, the servo's signal is dropped for 0.6 s and restored, which
+ * brings back an Axon that shut itself off after an overload. (Dec 10: a straight reversal from +0.3 to -0.3 power at
+ * 245 deg/s did that. In open mode put a 0 step between powers of opposite sign.)
+ *
+ * flywheel=<ticks/s> spins the launcher wheel at that speed during the runs (0 = off, the default), to check the
+ * turret behaves the same with the wheel turning. It uses LauncherSubsystem's gains. The wheel stops on a fault and
+ * when the OpMode stops.
+ *
+ * Only the turret (and the flywheel, when asked for) moves. Start with the turret near mechanical zero. gamepad1 B (Circle) aborts the current run.
  */
 @TeleOp(name = "Turret PID Tuner", group = "Testing")
 public class TurretPidTuner extends OpMode {
 
     private static final String CONFIG = "/sdcard/FIRST/turret_pid.txt";
     private static final String LOG = "/sdcard/FIRST/turret_pid_log.csv";
-    private static final int MAX_SAMPLES = 6000;
+    private static final int MAX_SAMPLES = 30000;
 
     // Safety: stop driving if the angle is not changing while real power is applied (stale sensor read, jam, cord),
     // or if the angle leaves the range a healthy run can reach.
     private static final double STALL_POWER = 0.25, STALL_SEC = 0.4, STALL_MOVE_DEG = 0.5, ANGLE_LIMIT_DEG = 200;
 
     private TurretSubsystem turret;
+    private FlywheelMotorDevice flywheel;
+    private double flywheelTps = 0;
     private java.util.List<LynxModule> hubs;
     private boolean faulted = false;
     private double stallRefAngle = Double.NaN;
@@ -53,6 +82,16 @@ public class TurretPidTuner extends OpMode {
     private double[] steps = new double[0];
     private double holdSec = 1.2;
     private boolean openLoop = false;
+    private boolean breakaway = false;
+    private boolean holdMode = false;
+    private double[] holdPowers = new double[0];
+    private int holdIndex = 0;
+    private long servoRestart = Long.MIN_VALUE;
+    private long signalOnAtNs = 0;       // not 0: the servo signal is off until then
+    private double restSec = 0.6, rampRate = 0.04, rampMax = 0.35, breakDeg = 1.5;
+    private int phase = 0;               // breakaway mode: see the class comment
+    private long phaseStartNs = 0;
+    private double phaseStartAngle = 0;
     private double loopMs = 20;
     private long lastLoopStartNs = 0;
     private int stepIndex = -1;          // -1 = idle
@@ -62,7 +101,8 @@ public class TurretPidTuner extends OpMode {
 
     private final float[] sT = new float[MAX_SAMPLES], sTarget = new float[MAX_SAMPLES],
             sAngle = new float[MAX_SAMPLES], sPower = new float[MAX_SAMPLES];
-    private final byte[] sStage = new byte[MAX_SAMPLES];
+    private final byte[] sStage = new byte[MAX_SAMPLES], sPhase = new byte[MAX_SAMPLES];
+    private final short[] sStep = new short[MAX_SAMPLES], sFly = new short[MAX_SAMPLES];
     private int n = 0;
 
     @Override
@@ -70,6 +110,10 @@ public class TurretPidTuner extends OpMode {
         turret = new TurretSubsystem(hardwareMap, "pollenLauncherServo",
                 new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage"));
         turret.init();
+        flywheel = new FlywheelMotorDevice(hardwareMap, "pollenLauncherMotor");
+        flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
         // This is a plain OpMode, not a ModularOpMode, so nothing clears the hubs' bulk cache for us. An earlier
         // ModularOpMode leaves the hubs in MANUAL mode, where every read returns the same stale value forever
         // (Nov 28: the angle froze and the turret was driven at full power for the whole run). Clear it every loop.
@@ -97,11 +141,27 @@ public class TurretPidTuner extends OpMode {
         lastLoopStartNs = now;
         for (LynxModule hub : hubs) hub.clearBulkCache();
 
+        flywheel.setGains(LauncherSubsystem.kS, LauncherSubsystem.kV, LauncherSubsystem.kP, LauncherSubsystem.kI, LauncherSubsystem.kIMax)
+                .setNominalVoltage(LauncherSubsystem.nominalVoltage).setVoltageReadPeriodMs(LauncherSubsystem.voltageReadPeriodMs);
+        flywheel.setVelocity(faulted ? 0 : Math.max(0, Math.min(2000, flywheelTps)));
+        flywheel.update();
+
         if (faulted) {
             turret.setManualPower(0);
             turret.update();
+            if (now - lastConfigCheckNs > 300_000_000L) {   // only to see a servoRestart request, which clears the fault
+                lastConfigCheckNs = now;
+                readConfig();
+            }
+            if (signalOnAtNs != 0 && now >= signalOnAtNs) {
+                turret.setServoSignal(true);
+                signalOnAtNs = 0;
+                faulted = false;
+                stallRefAngle = Double.NaN;
+                status = "servo restarted; fault cleared";
+            }
             telemetry.addLine("FAULT: " + status);
-            telemetry.addLine("Turret power is off. Stop the OpMode and check the turret and its cord.");
+            telemetry.addLine("Turret power is off. Check the turret and its cord, then stop the OpMode or send servoRestart.");
             return;
         }
 
@@ -116,13 +176,19 @@ public class TurretPidTuner extends OpMode {
                 status = "run " + activeRun + " ABORTED";
                 finishRun();
             } else {
-                if ((now - stepStartNs) / 1e9 >= holdSec) {
+                if (holdMode) {
+                    runHold(now);
+                } else if (breakaway) {
+                    runBreakaway(now);
+                } else if ((now - stepStartNs) / 1e9 >= holdSec) {
                     stepIndex++;
                     stepStartNs = now;
                 }
                 if (stepIndex >= steps.length) {
                     status = "run " + activeRun + " done, " + n + " samples";
                     finishRun();
+                } else if (breakaway || holdMode) {
+                    // commanded in runBreakaway() / runHold()
                 } else if (openLoop) {
                     turret.setManualPower(steps[stepIndex]);
                 } else {
@@ -132,12 +198,17 @@ public class TurretPidTuner extends OpMode {
         }
 
         turret.update();
+        if (signalOnAtNs != 0 && now >= signalOnAtNs) {
+            turret.setServoSignal(true);
+            signalOnAtNs = 0;
+        }
 
         // Safety checks, on what was just commanded and read.
         double a = turret.getAngleDeg(), pw = turret.getPower();
         if (!Double.isNaN(a)) {
             if (Math.abs(a) > ANGLE_LIMIT_DEG) fault("angle " + Math.round(a) + " deg is outside +/-" + (int) ANGLE_LIMIT_DEG);
-            if (Math.abs(pw) < STALL_POWER || Double.isNaN(stallRefAngle) || Math.abs(a - stallRefAngle) > STALL_MOVE_DEG) {
+            boolean ramping = stepIndex >= 0 && breakaway && (phase == 2 || phase == 5);   // a ramp is meant to push a still turret; it is bounded by rampMax
+            if (ramping || Math.abs(pw) < STALL_POWER || Double.isNaN(stallRefAngle) || Math.abs(a - stallRefAngle) > STALL_MOVE_DEG) {
                 stallRefAngle = a;
                 stallRefNs = now;
             } else if ((now - stallRefNs) / 1e9 > STALL_SEC) {
@@ -151,19 +222,88 @@ public class TurretPidTuner extends OpMode {
             sAngle[n] = (float) turret.getAngleDeg();
             sPower[n] = (float) turret.getPower();
             sStage[n] = (byte) (turret.isSecondaryStage() ? 2 : 1);
+            sStep[n] = (short) stepIndex;
+            sPhase[n] = (byte) (breakaway || holdMode ? phase : 0);
+            sFly[n] = (short) flywheel.getLastVelocity();
             n++;
         }
 
         telemetry.addLine(status);
         turret.addTelemetry(telemetry);
         if (turret.getShakeTrips() > 0 && !faulted) fault("shake guard tripped: the loop was reversing hard");
-        telemetry.addData("Step", stepIndex < 0 ? "-" : (stepIndex + 1) + " / " + steps.length);
+        telemetry.addData("Step", stepIndex < 0 ? "-" : (stepIndex + 1) + " / " + steps.length + (breakaway ? "  phase " + phase : ""));
+        telemetry.addData("Flywheel", "%.0f -> %.0f ticks/s", flywheel.getLastVelocity(), flywheel.getTargetVelocity());
+        telemetry.addData("Band compensation", "%s  %.3f", TurretSubsystem.springCompensation ? "ON" : "off", turret.getSpringPower());
         telemetry.addLine("gp1 B: abort the current run");
     }
 
     @Override
     public void stop() {
+        flywheel.setVelocity(0);
+        flywheel.update();
         turret.stop();
+    }
+
+    /** One loop of hold mode: position, then apply holdPowers[holdIndex] for restSec; next power, then next angle. */
+    private void runHold(long now) {
+        if (stepIndex >= steps.length) return;
+        double t = (now - phaseStartNs) / 1e9;
+        boolean next;
+        if (phase == 0) {
+            turret.setTargetDeg(steps[stepIndex]);
+            next = t >= holdSec;
+        } else {
+            turret.setManualPower(holdPowers[holdIndex]);
+            next = t >= restSec;
+        }
+        if (!next) return;
+        phaseStartNs = now;
+        if (phase == 0) {
+            phase = 10 + holdIndex;
+        } else {
+            phase = 0;
+            holdIndex++;
+            if (holdIndex >= holdPowers.length) {
+                holdIndex = 0;
+                stepIndex++;
+                stepStartNs = now;
+            }
+        }
+    }
+
+    /** One loop of breakaway mode: commands the turret for the current phase and moves on when the phase is over. */
+    private void runBreakaway(long now) {
+        if (stepIndex >= steps.length) return;
+        double t = (now - phaseStartNs) / 1e9;
+        double a = turret.getAngleDeg();
+        boolean next = false;
+        switch (phase) {
+            case 0: case 3:   // position closed loop
+                turret.setTargetDeg(steps[stepIndex]);
+                next = t >= holdSec;
+                break;
+            case 1: case 4:   // unpowered
+                turret.setManualPower(0);
+                next = t >= restSec;
+                break;
+            default: {        // 2: ramp +, 5: ramp -
+                double p = Math.min(rampMax, rampRate * t) * (phase == 2 ? 1 : -1);
+                boolean moved = Math.abs(a - phaseStartAngle) >= breakDeg;
+                turret.setManualPower(moved ? 0 : p);
+                next = moved || rampRate * t >= rampMax + rampRate * 0.3;   // hold rampMax 0.3 s before giving up
+                break;
+            }
+        }
+        if (next) {
+            phase++;
+            phaseStartNs = now;
+            phaseStartAngle = a;
+            if (phase > 5) {
+                phase = 0;
+                stepIndex++;
+                stepStartNs = now;
+            }
+        }
     }
 
     private void fault(String why) {
@@ -194,7 +334,25 @@ public class TurretPidTuner extends OpMode {
                 switch (k) {
                     case "run": run = Long.parseLong(v); break;
                     case "hold": holdSec = Double.parseDouble(v); break;
-                    case "mode": openLoop = v.equalsIgnoreCase("open"); break;
+                    case "mode": openLoop = v.equalsIgnoreCase("open"); breakaway = v.equalsIgnoreCase("breakaway"); holdMode = v.equalsIgnoreCase("hold"); break;
+                    case "holdPowers": holdPowers = parseList(v); break;
+                    case "servoRestart": {
+                        long r = Long.parseLong(v);
+                        if (servoRestart != Long.MIN_VALUE && r != servoRestart && turret.setServoSignal(false)) {
+                            signalOnAtNs = System.nanoTime() + 600_000_000L;
+                        }
+                        servoRestart = r;
+                        break;
+                    }
+                    case "flywheel": flywheelTps = Double.parseDouble(v); break;
+                    case "restSec": restSec = Double.parseDouble(v); break;
+                    case "rampRate": rampRate = Double.parseDouble(v); break;
+                    case "rampMax": rampMax = Math.min(0.5, Double.parseDouble(v)); break;
+                    case "breakDeg": breakDeg = Double.parseDouble(v); break;
+                    case "springCompensation": TurretSubsystem.springCompensation = Boolean.parseBoolean(v); break;
+                    case "springHoldScale": TurretSubsystem.springHoldScale = Double.parseDouble(v); break;
+                    case "springAngles": TurretSubsystem.springAnglesDeg = parseList(v); break;
+                    case "springPowers": TurretSubsystem.springPowers = parseList(v); break;
                     case "loopMs": loopMs = Double.parseDouble(v); break;
                     case "steps": {
                         String[] parts = v.split(",");
@@ -212,7 +370,14 @@ public class TurretPidTuner extends OpMode {
                     case "integralMaxPower": TurretSubsystem.integralMaxPower = Double.parseDouble(v); break;
                     case "derivativeFilter": TurretSubsystem.derivativeFilter = Double.parseDouble(v); break;
                     case "integralFloorPower": TurretSubsystem.integralFloorPower = Double.parseDouble(v); break;
+                    case "integralReverseFloorPower": TurretSubsystem.integralReverseFloorPower = Double.parseDouble(v); break;
+                    case "integralBandFloorPower": TurretSubsystem.integralBandFloorPower = Double.parseDouble(v); break;
+                    case "springBandZonePower": TurretSubsystem.springBandZonePower = Double.parseDouble(v); break;
+                    case "servoDeadPower": TurretSubsystem.servoDeadPower = Double.parseDouble(v); break;
                     case "integralSlowRate": TurretSubsystem.integralSlowRate = Double.parseDouble(v); break;
+                    case "stopDecel": TurretSubsystem.stopDecelDegPerSec2 = Double.parseDouble(v); break;
+                    case "accelLeadSec": TurretSubsystem.accelLeadSec = Double.parseDouble(v); break;
+                    case "noReverseRate": TurretSubsystem.noReverseRateDegPerSec = Double.parseDouble(v); break;
                     case "leadSec": TurretSubsystem.leadSec = Double.parseDouble(v); break;
                     case "coastBandDeg": TurretSubsystem.coastBandDeg = Double.parseDouble(v); break;
                     case "settleRateDegPerSec": TurretSubsystem.settleRateDegPerSec = Double.parseDouble(v); break;
@@ -232,23 +397,34 @@ public class TurretPidTuner extends OpMode {
             status = "ready; waiting for a new run number (file has " + run + ")";
             return;
         }
-        if (run != lastRun && turret.isHomed() && newSteps.length > 0) {
+        if (run != lastRun && !faulted && turret.isHomed() && newSteps.length > 0) {
             lastRun = run;
             activeRun = run;
             steps = newSteps;
             n = 0;
+            if (holdMode && holdPowers.length == 0) { status = "mode=hold needs holdPowers"; return; }
             stepIndex = 0;
-            runStartNs = stepStartNs = System.nanoTime();
+            holdIndex = 0;
+            phase = 0;
+            runStartNs = stepStartNs = phaseStartNs = System.nanoTime();
             status = "run " + run + " in progress";
         }
     }
 
+    private static double[] parseList(String v) {
+        String[] parts = v.split(",");
+        double[] out = new double[parts.length];
+        for (int i = 0; i < parts.length; i++) out[i] = Double.parseDouble(parts[i].trim());
+        return out;
+    }
+
     private void writeLog() {
         StringBuilder sb = new StringBuilder(n * 40 + 64);
-        sb.append("run,t,target,angle,power,stage\n");
+        sb.append("run,t,target,angle,power,stage,step,phase,fly\n");
         for (int i = 0; i < n; i++) {
             sb.append(activeRun).append(',').append(sT[i]).append(',').append(sTarget[i]).append(',')
-              .append(sAngle[i]).append(',').append(sPower[i]).append(',').append(sStage[i]).append('\n');
+              .append(sAngle[i]).append(',').append(sPower[i]).append(',').append(sStage[i]).append(',')
+              .append(sStep[i]).append(',').append(sPhase[i]).append(',').append(sFly[i]).append('\n');
         }
         try (FileWriter fw = new FileWriter(LOG + ".tmp")) {
             fw.write(sb.toString());

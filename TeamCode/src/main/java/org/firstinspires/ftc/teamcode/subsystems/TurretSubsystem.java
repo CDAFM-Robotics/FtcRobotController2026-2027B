@@ -7,6 +7,7 @@ import com.cdarobotics.cdalib.subsystems.Subsystem;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.teamcode.controllers.TurretController;
@@ -41,19 +42,26 @@ public class TurretSubsystem extends Subsystem {
     // Closed loop: two-stage PID on the PREDICTED error (see TurretController). Power per degree (kP), per
     // degree-second (kI), per degree/second (kD). PRIMARY = predicted error larger than secondarySwitchDeg: get there
     // fast. SECONDARY = inside it: finish precisely. No kS: the capped integral pushes through the servo's dead zone.
-    // Values from Turret PID Tuner, Nov 28 2026.
-    public static double primaryKP = 0.006;
-    public static double primaryKI = 0.5;
+    // Values from Turret PID Tuner, Dec 10 2026 (heavier flywheel, rubber band on the umbilical). Before that, from
+    // Nov 28: kP 0.006 / 0.006, kI 0.5 / 0.5, integralMaxPower 0.20, integralSlowRate 0.15, and none of the Dec 10 terms.
+    public static double primaryKP = 0.012;
+    public static double primaryKI = 1.5;
     public static double primaryKD = 0.0;
-    public static double secondaryKP = 0.006;
-    public static double secondaryKI = 0.5;
+    public static double secondaryKP = 0.008;
+    public static double secondaryKI = 1.5;
     public static double secondaryKD = 0.0;
     public static double secondarySwitchDeg = 15;  // secondary gains below this predicted error, primary again above 1.5x
-    public static double integralMaxPower = 0.20;  // cap on the integral's share of the power
+    public static double integralMaxPower = 0.25;  // cap on the integral's share of the power
     public static double integralFloorPower = 0.085; // integral builds fast up to this (just under the servo's dead zone) ...
-    public static double integralSlowRate = 0.15;    // ... then at this many power units per second until the turret moves
+    public static double integralReverseFloorPower = 0.045; // the floor when pushing back against the last move (that takes only about 0.07)
+    public static double integralBandFloorPower = 0.015;    // the floor, both ways, where the rubber band is tight (see springBandZonePower)
+    public static double servoDeadPower = 0.06;   // the servo ignores commands smaller than about 0.07; a push always starts at least this far out, counting the band balance power
+    public static double integralSlowRate = 0.30;    // ... then at this many power units per second until the turret moves
     public static double derivativeFilter = 0.3;  // 0 = none, toward 1 = heavier smoothing of the measured rates
     public static double leadSec = 0.10;           // look-ahead: the servo's reaction delay
+    public static double stopDecelDegPerSec2 = 2600; // how fast the turret sheds speed once the power is cut; adds v^2/(2*this) to the look-ahead. 0 = off
+    public static double accelLeadSec = 0.08;         // while the turret is speeding up, plan with rate + this * acceleration. 0 = off
+    public static double noReverseRateDegPerSec = 60; // faster than this, never power against the motion (cut instead). 0 = off
     public static double coastBandDeg = 0.5;       // predicted error inside this: power off, roll in
     public static double settleRateDegPerSec = 15; // on target only once slower than this
     public static double maxPower = 0.8;
@@ -61,6 +69,47 @@ public class TurretSubsystem extends Subsystem {
     public static double idleHoldPower = 0.001;  // tiny power held when on target; far too small to move the turret
     public static double unwindingDeg = 90;      // error above this is reported as UNWINDING
     public static double aimHysteresisDeg = 10;  // how far past the seam the target goes before the turret unwinds
+
+    // Rubber band on the wire umbilical (added Dec 10 2026). It pulls the harness toward the robot body and so pulls
+    // the turret back toward its slack spot, harder the farther the turret is turned. springPowers[i] is the servo
+    // power (+ = counterclockwise) that balances that pull at springAnglesDeg[i]; in between, a straight line; beyond
+    // the ends, the end value. It is added to the closed loop's output (TurretController.setFeedforward), so the loop
+    // itself works as if the band were not there. Measured with Turret PID Tuner, mode=breakaway: at each angle the
+    // power is ramped up slowly each way until the turret moves, and the balance power is midway between the two.
+    // springCompensation = false switches the whole thing off (the loop then runs exactly as before Dec 10).
+    public static boolean springCompensation = true;
+    // Dec 10 2026, band attach point re-secured, measured with the flywheel at 1460 ticks/s (mode=hold). Clockwise of
+    // about -110 deg the band turns an unpowered turret back by itself (24 deg in 0.8 s from -150, 38 from -170). The
+    // flywheel's vibration matters: with it off, anything from -0.08 to -0.10 holds there; with it on, -0.10 creeps the
+    // turret clockwise at -115 to -130, so the values are the ones that hold with it on. From -100 to +180 the band
+    // only shifts the starting power a little (mode=breakaway, flywheel off).
+    public static double[] springAnglesDeg = {   -180,   -170,  -150,  -130,   -115,  -100,    -75,     0, 75,  100,   180 };
+    public static double[] springPowers    = { -0.097, -0.095, -0.09, -0.08, -0.075, -0.03, -0.015, -0.01,  0, 0.01, 0.015 };
+    // Share of the balance power kept on the servo while settled on target (0 = none: the servo's gears hold the
+    // turret against the band by themselves; 1 = all of it). 1: clockwise of about -110 deg the band turns an unpowered
+    // turret back by itself (up to 68 deg/s at -160).
+    public static double springHoldScale = 1;
+    // Where the balance power is larger than this, the band is tight enough to turn the turret by itself. There the
+    // turret starts to move within about 0.035 of the balance power either way (the band does the pushing one way,
+    // and the servo is already past its dead zone the other way), so the integral's fast part stops at
+    // integralBandFloorPower instead of the usual floors.
+    public static double springBandZonePower = 0.05;
+
+    /** Servo power (+ = counterclockwise) that balances the rubber band at this turret angle; 0 when switched off. */
+    public static double springPowerAt(double angleDeg) {
+        double[] a = springAnglesDeg, p = springPowers;
+        if (!springCompensation || a == null || p == null || a.length == 0 || a.length != p.length) return 0;
+        if (Double.isNaN(angleDeg)) return 0;
+        if (angleDeg <= a[0]) return p[0];
+        for (int i = 1; i < a.length; i++) {
+            if (angleDeg <= a[i]) {
+                double span = a[i] - a[i - 1];
+                if (span <= 0) return p[i];
+                return p[i - 1] + (p[i] - p[i - 1]) * (angleDeg - a[i - 1]) / span;
+            }
+        }
+        return p[p.length - 1];
+    }
 
     // Travel (turret degrees): one full turn of wire. Set from Turret Calibration, a little inside where the wires get
     // tight; the directions between the limit and the seam are then reached by holding at the limit (small aim error).
@@ -86,6 +135,7 @@ public class TurretSubsystem extends Subsystem {
     private double targetDeg = 0;
     private double manualPower = 0;
     private double power = 0;
+    private double springPower = 0;    // the rubber-band balance power in this loop's output
 
     private final TurretController controller = new TurretController(0);
     private long lastLoopNs = 0;
@@ -185,6 +235,17 @@ public class TurretSubsystem extends Subsystem {
         if (state != State.MANUAL) state = State.READY;
     }
 
+    /**
+     * Switch the servo's signal off or on. An Axon that has shut itself off after an overload (it then ignores every
+     * command) comes back when its signal is dropped for about half a second and restored, the same as the intake
+     * extenders (IntakeSubsystem.restartExtender). Returns false if this servo port cannot do it.
+     */
+    public boolean setServoSignal(boolean on) {
+        if (!(servo instanceof PwmControl)) return false;
+        if (on) ((PwmControl) servo).setPwmEnable(); else ((PwmControl) servo).setPwmDisable();
+        return true;
+    }
+
     // ---- Status ----
 
     public State getState() { return state; }
@@ -193,6 +254,8 @@ public class TurretSubsystem extends Subsystem {
     public double getTargetDeg() { return targetDeg; }
     public double getErrorDeg() { return targetDeg - getAngleDeg(); }
     public double getPower() { return power; }
+    /** The rubber-band balance power included in getPower() this loop. */
+    public double getSpringPower() { return springPower; }
     /** True while the secondary (precise) PID gains are in use. */
     public boolean isSecondaryStage() { return controller.isSecondary(); }
 
@@ -242,6 +305,7 @@ public class TurretSubsystem extends Subsystem {
         if (state == State.NOT_HOMED && angle.isHomed()) state = State.READY;   // absolute start / earlier OpMode
 
         double p = 0;
+        springPower = 0;
         switch (state) {
             case READY: {
                 long now = System.nanoTime();
@@ -255,14 +319,23 @@ public class TurretSubsystem extends Subsystem {
                 controller.setGains(primaryKP, primaryKI, primaryKD, secondaryKP, secondaryKI, secondaryKD,
                         secondarySwitchDeg, integralMaxPower, derivativeFilter);
                 controller.setPrediction(leadSec, coastBandDeg);
-                controller.setIntegralShape(integralFloorPower, integralSlowRate);
+                boolean bandTight = Math.abs(springPowerAt(angle.getAngleDeg())) > springBandZonePower;
+                controller.setIntegralShape(bandTight ? integralBandFloorPower : integralFloorPower,
+                        bandTight ? integralBandFloorPower : integralReverseFloorPower, integralSlowRate, servoDeadPower);
+                controller.setBraking(stopDecelDegPerSec2, accelLeadSec, noReverseRateDegPerSec);
                 controller.setTarget(targetDeg);
+                double ff = springPowerAt(angle.getAngleDeg());
+                controller.setFeedforward(ff);
                 double out = controller.update(angle.getAngleDeg(), dt);   // always run: keeps the rate estimates fresh
                 if (settled) {
                     controller.clearIntegral();
-                    p = idleHoldPower;   // tiny holding power while settled keeps the Axon feedback fresh (bot 2 2025-26)
+                    springPower = springHoldScale * ff;
+                    p = idleHoldPower + springPower;   // tiny holding power while settled keeps the Axon feedback fresh (bot 2 2025-26)
                 } else {
-                    p = shakeGuard(clamp(out, -maxPower, maxPower));
+                    // The shake guard judges the loop's own part; the balance power is steady and not its business.
+                    double loopPart = shakeGuard(clamp(out - ff, -maxPower, maxPower));
+                    springPower = ff;
+                    p = clamp(loopPart + ff, -maxPower, maxPower);
                 }
                 break;
             }
@@ -275,10 +348,12 @@ public class TurretSubsystem extends Subsystem {
                 break;
         }
 
-        // Never drive further past a travel limit.
+        // Never drive further past a travel limit: there, at most the power that balances the rubber band (which by
+        // itself does not move the turret), so the band does not pull it back off the limit.
         if (angle.isHomed()) {
             double a = angle.getAngleDeg();
-            if ((a >= maxAngleDeg && p > 0) || (a <= minAngleDeg && p < 0)) p = 0;
+            if (a >= maxAngleDeg && p > 0) p = Math.min(p, Math.max(0, springPower));
+            if (a <= minAngleDeg && p < 0) p = Math.max(p, Math.min(0, springPower));
         }
         setServo(p);
     }

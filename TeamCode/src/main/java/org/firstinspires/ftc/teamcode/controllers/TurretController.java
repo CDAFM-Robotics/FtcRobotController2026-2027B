@@ -29,6 +29,37 @@ import com.cdarobotics.cdalib.controllers.Controller;
  * targetStepDeg in one loop is treated as a new step, not as target motion, so it does not kick the output.
  * Stage switch has hysteresis: secondary below switchDeg, back to primary above 1.5 x switchDeg.
  * Gains are plain fields set through the setters every loop, so Panels edits are live.
+ *
+ * Stopping distance (Dec 10 2026, after the flywheel got heavier): once the power is cut the turret does not stop in
+ * leadSec; it also needs v^2 / (2 * stopDecel) to shed its speed (measured: 11 deg from 125 deg/s, about 34 from 300,
+ * about 45 from 340, which fits a 0.07 s delay plus 3300 deg/s^2). With stopDecel set, that distance is added to the
+ * look-ahead, so the power is cut early enough from any speed. 0 = off (look-ahead by leadSec alone, as before).
+ *
+ * Still speeding up (Dec 10 2026): the servo takes about 0.13 s to pick up speed, so when the power is cut during a
+ * hard acceleration the turret goes on gaining speed for a moment and coasts much farther than its speed at the cut
+ * suggests (a 90 deg step from rest overshot by 15 deg). While the turret is speeding up, the look-ahead therefore
+ * uses the speed it is heading for: rate + accelLeadSec * acceleration. 0 = off.
+ *
+ * Two integral floors (Dec 10 2026): the power that starts the turret moving depends on which way it last moved.
+ * To carry on the same way takes about 0.12; to turn back takes only about 0.07, because the wire harness is still
+ * sprung against the last move. With one floor at 0.085 every correction back after a small overshoot started above
+ * that 0.07 and threw the turret 4-5 deg the other way. So the fast part of the integral stops at floorPower when
+ * pushing the way the turret last moved, and at reverseFloorPower when pushing back.
+ *
+ * Servo dead zone and the feedforward: the servo does nothing at all for a command smaller than about 0.07 either
+ * way. Where the feedforward is large (the band zone, about -0.10) a push the other way first has to carry the total
+ * command across to the far edge of that dead zone, or the servo just switches off and the turret sits there. So
+ * the floor for a push is never less than what puts the total command at servoDeadPower in the push direction.
+ *
+ * No power against fast motion (Dec 10 2026): while the turret is turning faster than noReverseRate, an output that
+ * opposes the motion is replaced by a power cut. The rule above only covers the approach; after the turret had
+ * crossed the target at speed, P on the predicted error commanded a hard reverse (-0.33 at 230 deg/s). A reversal
+ * like that (+0.3 to -0.3 at 245 deg/s, in an open-loop test) made the Axon shut itself off until a power cycle.
+ *
+ * Feedforward (Dec 10 2026): {@link #setFeedforward} gives a power that is ADDED to whatever the rules above produce,
+ * including the cases where they produce 0 (coast, cut instead of reversing). It is the power that balances a steady
+ * outside force at the current angle (the rubber band on the wire umbilical), so "no power" then means "no net
+ * force" and the rest of the controller behaves as it did without the band. It is 0 unless set.
  */
 public class TurretController extends Controller {
 
@@ -42,8 +73,15 @@ public class TurretController extends Controller {
     private double targetStepDeg = 4;
     private double maxPlausibleDegPerSec = 700;   // the turret tops out near 350 deg/s
     private double iFloorPower = 0.085;
+    private double iReverseFloorPower = 0.085;   // floor when pushing against the last move; see the class comment
+    private double servoDeadPower = 0;           // total command the fast part always reaches, in the push direction; 0 = not used
+    private int lastMoveDir = 0;                 // +1 / -1: the way the turret last really moved
     private double iSlowRate = 0.15;
     private double iMaxRateDegPerSec = 40;   // the integral only builds while the turret is slower than this
+    private double stopDecel = 0;            // deg/s^2 the turret sheds speed at once the power is cut; 0 = not used
+    private double accelLeadSec = 0;         // s; while speeding up, look ahead with rate + this * acceleration; 0 = not used
+    private double errorAccel = 0;           // filtered d(errorRate)/dt, deg/s^2
+    private double noReverseRate = 0;        // deg/s; faster than this, never power against the motion; 0 = not used
 
     private boolean hasPrev = false;
     private double prevCurrent = 0, prevTarget = 0;
@@ -52,6 +90,7 @@ public class TurretController extends Controller {
     private double integral = 0;       // power
     private double prevError = 0;
     private boolean secondary = false;
+    private double feedforward = 0;    // power, added to every output
 
     public TurretController(double target) {
         super(target);
@@ -73,10 +112,27 @@ public class TurretController extends Controller {
         return this;
     }
 
-    /** @param floorPower integral builds fast up to this; @param slowRate power per second beyond it. */
-    public TurretController setIntegralShape(double floorPower, double slowRate) {
+    /** @param stopDecel deg/s^2 (0 = off); @param accelLeadSec s (0 = off); @param noReverseRate deg/s (0 = off). See the class comment. */
+    public TurretController setBraking(double stopDecel, double accelLeadSec, double noReverseRate) {
+        this.stopDecel = stopDecel;
+        this.accelLeadSec = accelLeadSec;
+        this.noReverseRate = noReverseRate;
+        return this;
+    }
+
+    /** @param floorPower integral builds fast up to this when pushing the way the turret last moved;
+     *  @param reverseFloorPower the same when pushing back the other way; @param slowRate power per second beyond it. */
+    public TurretController setIntegralShape(double floorPower, double reverseFloorPower, double slowRate, double servoDeadPower) {
+        this.servoDeadPower = servoDeadPower;
         this.iFloorPower = floorPower;
+        this.iReverseFloorPower = reverseFloorPower;
         this.iSlowRate = slowRate;
+        return this;
+    }
+
+    /** Power added to every output this loop (balances a steady outside force at the current angle). */
+    public TurretController setFeedforward(double power) {
+        this.feedforward = power;
         return this;
     }
 
@@ -85,6 +141,7 @@ public class TurretController extends Controller {
         hasPrev = false;
         rate = 0;
         errorRate = 0;
+        errorAccel = 0;
         integral = 0;
         secondary = false;
     }
@@ -110,17 +167,25 @@ public class TurretController extends Controller {
             // A reading that implies an impossible speed is a sensor glitch, not motion: keep the previous rates.
             // (The look-ahead multiplies the rate, so one bad sample would otherwise swing the output hard.)
             if (Math.abs(dCurrent) <= maxPlausibleDegPerSec * dt) {
+                double before = errorRate;
                 rate = dFilter * rate + (1 - dFilter) * dCurrent / dt;
                 errorRate = dFilter * errorRate + (1 - dFilter) * (dTarget - dCurrent) / dt;
+                errorAccel = 0.5 * errorAccel + 0.5 * (errorRate - before) / dt;
             }
         } else {
             rate = 0;
             errorRate = 0;
+            errorAccel = 0;
         }
         prevCurrent = current;
         prevTarget = target;
+        if (Math.abs(rate) > 8) lastMoveDir = rate > 0 ? 1 : -1;   // 8 deg/s: clear of sensor noise and backlash hops
 
-        double predicted = error + leadSec * errorRate;
+        // The closing speed to plan with: the measured one, or while it is still growing, the one it is heading for.
+        double closing = errorRate;
+        if (accelLeadSec > 0 && errorAccel * errorRate > 0) closing += accelLeadSec * errorAccel;
+        double predicted = error + leadSec * closing;
+        if (stopDecel > 0) predicted += closing * Math.abs(closing) / (2 * stopDecel);
         if (!hasPrev) prevError = error;
         hasPrev = true;
 
@@ -144,10 +209,13 @@ public class TurretController extends Controller {
             if (error * prevError < 0) integral = 0;   // crossed the target: drop the built-up push
             double step = kI * predicted * dt;
             boolean building = integral * predicted >= 0;                    // growing, not unwinding
-            if (building && Math.abs(integral) >= iFloorPower) {
+            double floor = (lastMoveDir != 0 && predicted * lastMoveDir < 0) ? iReverseFloorPower : iFloorPower;
+            if (servoDeadPower > 0) floor = Math.max(floor, servoDeadPower - Math.signum(predicted) * feedforward);
+            floor = Math.min(floor, iMaxPower);
+            if (building && Math.abs(integral) >= floor) {
                 step = Math.signum(predicted) * Math.min(Math.abs(step), iSlowRate * dt);
-            } else if (building && Math.abs(integral + step) > iFloorPower) {
-                step = Math.signum(predicted) * (iFloorPower - Math.abs(integral));   // land on the floor, don't jump it
+            } else if (building && Math.abs(integral + step) > floor) {
+                step = Math.signum(predicted) * (floor - Math.abs(integral));   // land on the floor, don't jump it
             }
             integral += step;
             integral = Math.max(-iMaxPower, Math.min(iMaxPower, integral));
@@ -158,7 +226,7 @@ public class TurretController extends Controller {
 
         if (abs <= coastBandDeg) {      // on course to stop on target: no power, let it roll in
             integral = 0;
-            return 0;
+            return feedforward;
         }
         double out = kP * predicted + integral + kD * errorRate;
         // Never push AWAY from the target. When the look-ahead says the turret will overshoot, the right move is to
@@ -167,8 +235,13 @@ public class TurretController extends Controller {
         // (Nov 28: this is what shook the turret after a full-speed 240 deg swing).
         if (out * error < 0) {
             integral = 0;
-            return 0;
+            return feedforward;
         }
-        return out;
+        // Nor against the motion while it is fast (see the class comment): cut and let it slow down first.
+        if (noReverseRate > 0 && out * rate < 0 && Math.abs(rate) > noReverseRate) {
+            integral = 0;
+            return feedforward;
+        }
+        return out + feedforward;
     }
 }
