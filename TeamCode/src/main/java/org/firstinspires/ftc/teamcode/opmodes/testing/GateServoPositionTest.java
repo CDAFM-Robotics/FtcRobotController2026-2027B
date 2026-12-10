@@ -53,6 +53,7 @@ public class GateServoPositionTest extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         gate = new ServoDevice(hardwareMap, "pollenGateServo");
         telemetry.addLine("Gate servo only. Nothing moves until START.");
         telemetry.addLine("On START the gate goes to OPEN.");

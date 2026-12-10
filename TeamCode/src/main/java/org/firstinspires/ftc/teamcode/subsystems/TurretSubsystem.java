@@ -83,8 +83,22 @@ public class TurretSubsystem extends Subsystem {
     // flywheel's vibration matters: with it off, anything from -0.08 to -0.10 holds there; with it on, -0.10 creeps the
     // turret clockwise at -115 to -130, so the values are the ones that hold with it on. From -100 to +180 the band
     // only shifts the starting power a little (mode=breakaway, flywheel off).
-    public static double[] springAnglesDeg = {   -180,   -170,  -150,  -130,   -115,  -100,    -75,     0, 75,  100,   180 };
-    public static double[] springPowers    = { -0.097, -0.095, -0.09, -0.08, -0.075, -0.03, -0.015, -0.01,  0, 0.01, 0.015 };
+    // Counterclockwise end (added later on Dec 10): with the flywheel on, an unpowered turret creeps back clockwise
+    // (1 deg/s at 140, 3 at 155, 6 at 170) and the smallest power the servo answers to, 0.07, pushes it forward
+    // (5, 2.5 and 2 deg/s). The balance is in between, inside the servo's dead zone, so no steady power holds there
+    // and the loop hunted across the target at 1-2 Hz. The values there are that in-between balance; they are
+    // delivered by pulsing (see springPulsePower).
+    // Third pass, Dec 10: Whole Bot Test hunted at -127.4 (a main shot spot). The table gave -0.079 there, which is
+    // right on the edge of the servo's dead zone: the log shows the turret sliding back at 25 deg/s under that "hold",
+    // the loop pulling it back, and the same again every half second. The dead zone ends somewhere between 0.078 and
+    // 0.08, so no steady value under springPulsePower (now 0.085) is trusted: the values at -130 and -115 are the
+    // averages that balance 0.085 pulses against the slide with no power (about 88 % and 45 % of the loops).
+    public static double[] springAnglesDeg = {   -180,   -170,  -150,   -130,   -115, -100, 120,   140,   155,   170,   180 };
+    public static double[] springPowers    = { -0.097, -0.095, -0.09, -0.075, -0.038,    0,   0, 0.007, 0.026, 0.048, 0.055 };
+    // The servo does nothing for a command smaller than about 0.07-0.08. A balance power smaller than this value is
+    // therefore sent as this power for a matching share of the loops and 0 for the rest (half of it = every second
+    // loop), which averages out to the value asked for. 0 = send small values as they are (they then do nothing).
+    public static double springPulsePower = 0.085;
     // Share of the balance power kept on the servo while settled on target (0 = none: the servo's gears hold the
     // turret against the band by themselves; 1 = all of it). 1: clockwise of about -110 deg the band turns an unpowered
     // turret back by itself (up to 68 deg/s at -160).
@@ -136,6 +150,22 @@ public class TurretSubsystem extends Subsystem {
     private double manualPower = 0;
     private double power = 0;
     private double springPower = 0;    // the rubber-band balance power in this loop's output
+    private double springPulseAcc = 0; // share of a pulse owed so far (see springPulsePower)
+
+    /** A balance power inside the servo's dead zone, turned into full-size pulses with the same average. */
+    private double pulsed(double ff) {
+        double a = Math.abs(ff);
+        if (springPulsePower <= 0 || a >= springPulsePower || a < 1e-4) { springPulseAcc = 0; return ff; }
+        springPulseAcc += a / springPulsePower;
+        if (springPulseAcc >= 1) { springPulseAcc -= 1; return Math.signum(ff) * springPulsePower; }
+        return 0;
+    }
+
+    // One line per loop in the robot log (tag TurretLoop): target, angle, power, band power, settled, on target.
+    // 0 = off. Added Dec 10 after a volley where the turret would not settle and nothing had recorded it.
+    public static int logEveryNLoops = 1;
+    private long loopCount = 0;
+    private final StringBuilder logLine = new StringBuilder(120);
 
     private final TurretController controller = new TurretController(0);
     private long lastLoopNs = 0;
@@ -324,7 +354,7 @@ public class TurretSubsystem extends Subsystem {
                         bandTight ? integralBandFloorPower : integralReverseFloorPower, integralSlowRate, servoDeadPower);
                 controller.setBraking(stopDecelDegPerSec2, accelLeadSec, noReverseRateDegPerSec);
                 controller.setTarget(targetDeg);
-                double ff = springPowerAt(angle.getAngleDeg());
+                double ff = pulsed(springPowerAt(angle.getAngleDeg()));
                 controller.setFeedforward(ff);
                 double out = controller.update(angle.getAngleDeg(), dt);   // always run: keeps the rate estimates fresh
                 if (settled) {
@@ -356,6 +386,21 @@ public class TurretSubsystem extends Subsystem {
             if (a <= minAngleDeg && p < 0) p = Math.max(p, Math.min(0, springPower));
         }
         setServo(p);
+
+        loopCount++;
+        if (logEveryNLoops > 0 && loopCount % logEveryNLoops == 0 && angle.isHomed()) {
+            StringBuilder sb = logLine;
+            sb.setLength(0);
+            sb.append("t_ms=").append(System.nanoTime() / 1_000_000L)
+              .append(" state=").append(state)
+              .append(" target=").append(Math.round(targetDeg * 100) / 100.0)
+              .append(" angle=").append(Math.round(angle.getAngleDeg() * 100) / 100.0)
+              .append(" power=").append(Math.round(power * 1000) / 1000.0)
+              .append(" band=").append(Math.round(springPower * 1000) / 1000.0)
+              .append(" settled=").append(settled ? 1 : 0)
+              .append(" on_target=").append(isOnTarget() ? 1 : 0);
+            android.util.Log.d("TurretLoop", sb.toString());
+        }
     }
 
     @Override

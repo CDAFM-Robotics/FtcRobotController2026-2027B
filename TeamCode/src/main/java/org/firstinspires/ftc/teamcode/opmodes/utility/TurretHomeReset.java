@@ -31,6 +31,7 @@ public class TurretHomeReset extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         // Same names as Whole Bot Test / Competition TeleOp. Never updated here, so it cannot re-home on its own.
         angle = new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage");
         fileExistedAtInit = new java.io.File(HOME_FILE).exists();

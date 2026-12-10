@@ -13,6 +13,7 @@ public class PollenLauncherServoTest extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         pollenLauncherServo = hardwareMap.get(CRServo.class, "pollenLauncherServo");
 
         pollenLauncherServo.setDirection(DcMotorSimple.Direction.REVERSE);

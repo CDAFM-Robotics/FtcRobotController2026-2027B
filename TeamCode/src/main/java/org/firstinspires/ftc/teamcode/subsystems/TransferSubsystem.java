@@ -379,6 +379,16 @@ public class TransferSubsystem extends Subsystem {
     public double getBeltPower() { return transferMotor.getLastOutput(); }
     public double getServoCommand() { return lastServoCmd; }
 
+    /**
+     * Switches the "full" light off. For OpModes that do not build a TransferSubsystem (the turret tuner, the wiring
+     * checks, ...): nothing else writes to that servo port in them, and the light was seen ON all through such an
+     * OpMode (Dec 10). Call it once from init(). Does nothing if the light is not in the configuration.
+     */
+    public static void fullLightOff(HardwareMap hardwareMap) {
+        com.qualcomm.robotcore.hardware.Servo light = hardwareMap.tryGet(com.qualcomm.robotcore.hardware.Servo.class, "pollenFullLight");
+        if (light != null) light.setPosition(fullLightOffBrightness);
+    }
+
     @Override
     public void init() {
         if (fullLight != null) {

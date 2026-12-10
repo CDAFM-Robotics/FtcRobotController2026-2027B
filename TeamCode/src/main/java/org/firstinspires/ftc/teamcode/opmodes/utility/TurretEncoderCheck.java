@@ -53,6 +53,7 @@ public class TurretEncoderCheck extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         servo = hardwareMap.tryGet(CRServo.class, "pollenLauncherServo");
         encoder = hardwareMap.tryGet(DcMotorEx.class, "frontRightDriveMotor");
         axon = hardwareMap.tryGet(AnalogInput.class, "pollenLauncherServoVoltage");

@@ -50,6 +50,7 @@ public abstract class MotorCheckBase extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         motor = hardwareMap.get(DcMotorEx.class, motorName);
         motor.setDirection(direction);
         motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);

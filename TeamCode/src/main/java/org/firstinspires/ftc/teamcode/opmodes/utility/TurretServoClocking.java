@@ -95,6 +95,7 @@ public class TurretServoClocking extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         servo = hardwareMap.tryGet(CRServo.class, "pollenLauncherServo");
         signal = hardwareMap.tryGet(AnalogInput.class, "pollenLauncherServoVoltage");
         if (servo != null) servo.setPower(0);   // powers the servo port; the feedback reads 0 V until then

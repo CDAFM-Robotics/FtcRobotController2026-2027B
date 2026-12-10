@@ -107,9 +107,11 @@ public class TurretPidTuner extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         turret = new TurretSubsystem(hardwareMap, "pollenLauncherServo",
                 new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage"));
         turret.init();
+        saveTurretSettings();
         flywheel = new FlywheelMotorDevice(hardwareMap, "pollenLauncherMotor");
         flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -239,6 +241,7 @@ public class TurretPidTuner extends OpMode {
 
     @Override
     public void stop() {
+        restoreTurretSettings();
         flywheel.setVelocity(0);
         flywheel.update();
         turret.stop();
@@ -372,6 +375,7 @@ public class TurretPidTuner extends OpMode {
                     case "integralFloorPower": TurretSubsystem.integralFloorPower = Double.parseDouble(v); break;
                     case "integralReverseFloorPower": TurretSubsystem.integralReverseFloorPower = Double.parseDouble(v); break;
                     case "integralBandFloorPower": TurretSubsystem.integralBandFloorPower = Double.parseDouble(v); break;
+                    case "springPulsePower": TurretSubsystem.springPulsePower = Double.parseDouble(v); break;
                     case "springBandZonePower": TurretSubsystem.springBandZonePower = Double.parseDouble(v); break;
                     case "servoDeadPower": TurretSubsystem.servoDeadPower = Double.parseDouble(v); break;
                     case "integralSlowRate": TurretSubsystem.integralSlowRate = Double.parseDouble(v); break;
@@ -408,6 +412,28 @@ public class TurretPidTuner extends OpMode {
             phase = 0;
             runStartNs = stepStartNs = phaseStartNs = System.nanoTime();
             status = "run " + run + " in progress";
+        }
+    }
+
+    // Everything a run changes in TurretSubsystem is put back when this OpMode stops. Until Dec 10 it was not: a last
+    // run with springCompensation=false left the compensation off for the Whole Bot Test that followed (the values
+    // live until the robot app restarts), and the turret hunted through a volley.
+    private final java.util.Map<java.lang.reflect.Field, Object> savedSettings = new java.util.HashMap<>();
+
+    private void saveTurretSettings() {
+        for (java.lang.reflect.Field f : TurretSubsystem.class.getFields()) {
+            int m = f.getModifiers();
+            if (!java.lang.reflect.Modifier.isStatic(m) || java.lang.reflect.Modifier.isFinal(m)) continue;
+            try {
+                Object v = f.get(null);
+                savedSettings.put(f, v instanceof double[] ? ((double[]) v).clone() : v);
+            } catch (IllegalAccessException ignored) { }
+        }
+    }
+
+    private void restoreTurretSettings() {
+        for (java.util.Map.Entry<java.lang.reflect.Field, Object> e : savedSettings.entrySet()) {
+            try { e.getKey().set(null, e.getValue()); } catch (IllegalAccessException ignored) { }
         }
     }
 

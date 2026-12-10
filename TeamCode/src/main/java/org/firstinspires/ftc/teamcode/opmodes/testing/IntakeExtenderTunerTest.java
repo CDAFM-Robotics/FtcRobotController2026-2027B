@@ -14,6 +14,7 @@ public class IntakeExtenderTunerTest extends OpMode {
 
     @Override
     public void init() {
+        org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem.fullLightOff(hardwareMap);   // nothing else here drives the light
         leftExtenderServo = hardwareMap.get(ServoImplEx.class, "leftExtenderServo");
         rightExtenderServo = hardwareMap.get(ServoImplEx.class, "rightExtenderServo");
     }
