@@ -202,7 +202,7 @@ public class RedGardenAutonomous extends ModularOpMode {
         super.init_loop();
         addTurretTelemetry();
         follower.update();
-        logTurretAim("init");
+        // logTurretAim("init");   // Dec 11: per-loop log off for loop speed; uncomment to bring it back
     }
 
     @Override
@@ -217,7 +217,7 @@ public class RedGardenAutonomous extends ModularOpMode {
         super.loop();
         addTurretTelemetry();
         follower.update();
-        logTurretAim("run");
+        // logTurretAim("run");   // Dec 11: per-loop log off for loop speed; uncomment to bring it back
         // TeleOp picks this up at INIT: the true field pose and the alliance.
         PoseStorage.save(poseSource.getX(), poseSource.getY(), poseSource.getHeading(), alliance(),
                 PoseStorage.Source.AUTONOMOUS);

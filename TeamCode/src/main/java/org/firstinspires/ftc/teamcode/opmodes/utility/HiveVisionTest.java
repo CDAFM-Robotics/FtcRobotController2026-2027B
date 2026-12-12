@@ -1,8 +1,7 @@
-package org.firstinspires.ftc.teamcode.opmodes.testing;
+package org.firstinspires.ftc.teamcode.opmodes.utility;
 
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
-import com.qualcomm.robotcore.eventloop.opmode.Disabled;
-import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Utility;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.subsystems.HiveTracker;
@@ -41,8 +40,9 @@ import org.firstinspires.ftc.teamcode.subsystems.HiveVisionSubsystem.Mode;
  *  - Tilt: tip the Hive and watch State go MOVING -> SETTLED; adjust settleRateDegPerSec / settleSec in Panels.
  *  - Loop time: compare OFF / SLOW / FAST.
  */
-@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
-@TeleOp(name = "Hive Vision Test", group = "Testing")
+// Dec 11: moved from testing and made a @Utility program (Utility menu of the Driver Station, SDK 11.2); it is how
+// the Hive camera exposure is set and saved.
+@Utility(name = "Hive Camera Exposure", description = "Exposure sweep for the Hive camera; saves the chosen value on the robot")
 public class HiveVisionTest extends ModularOpMode {
 
     private HiveVisionSubsystem hive;

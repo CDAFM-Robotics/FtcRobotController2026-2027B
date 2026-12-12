@@ -178,7 +178,7 @@ public class TurretSubsystem extends Subsystem {
 
     // One line per loop in the robot log (tag TurretLoop): target, angle, power, band power, settled, on target.
     // 0 = off. Added Dec 10 after a volley where the turret would not settle and nothing had recorded it.
-    public static int logEveryNLoops = 1;
+    public static int logEveryNLoops = 0;   // Dec 11: log off for loop speed; put back to bring the log back (was 1)
     private long loopCount = 0;
     private final StringBuilder logLine = new StringBuilder(120);
 

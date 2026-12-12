@@ -47,7 +47,7 @@ public class LauncherSubsystem extends Subsystem {
     public static double kV = 1.0 / 2720.0;    // power per tick/s at nominalVoltage
     public static double nominalVoltage = 12.0; // battery compensation reference; 0 disables it
     public static int voltageReadPeriodMs = 250;
-    public static int logEveryNLoops = 1;      // LauncherVelocity Log.d cadence; 0 = off
+    public static int logEveryNLoops = 0;      // LauncherVelocity Log.d cadence; 0 = off. Dec 11: log off for loop speed; put back to bring the log back (was 1)
 
     // Bot 1.5 is Pollen-only: one flywheel, on the turret (Nectar removed Nov 21 2026).
     private final FlywheelMotorDevice pollenLauncherMotor;

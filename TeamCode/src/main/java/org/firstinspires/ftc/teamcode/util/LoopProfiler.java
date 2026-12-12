@@ -19,7 +19,7 @@ import com.bylazar.configurables.annotations.Configurable;
  */
 @Configurable
 public class LoopProfiler {
-    public static boolean enabled = true;
+    public static boolean enabled = false;   // Dec 11: log off for loop speed; put back to bring the log back (was true)
     public static int logEveryNLoops = 1;
 
     private static final int MAX = 16;

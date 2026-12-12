@@ -80,7 +80,7 @@ public class TransferSubsystem extends Subsystem {
     public static double beltKP = 0.0008;
     public static double beltKI = 0.002;
     public static double beltKIMax = 0.4;             // cap on the integral's share of the power
-    public static boolean logBeltVelocity = true;     // one TransferVelocity line per loop while the belt runs
+    public static boolean logBeltVelocity = false;   // Dec 11: log off for loop speed; put back to bring the log back (was true).    // one TransferVelocity line per loop while the belt runs
 
     private final FlywheelMotorDevice transferMotor;
 

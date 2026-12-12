@@ -151,6 +151,7 @@ public class AutoAimSubsystem extends Subsystem {
     private double leadX = 0, leadY = 0, leadHeading = 0;   // this loop's shift of the launcher (in) and of the heading (rad)
     private long leadNs = 0;                                 // when they were worked out; 0 = never
     private final StringBuilder leadLog = new StringBuilder(120);
+    public static boolean logLead = false;   // one ShotLead line per loop. Dec 11: log off for loop speed; put back to bring the log back (set true)
 
     /**
      * The OpMode's switch for shoot-while-moving: false turns the compensation off until it is set true again, and
@@ -209,13 +210,15 @@ public class AutoAimSubsystem extends Subsystem {
         leadY = ly;
         leadHeading = omega * releaseLatencySec;
 
-        leadLog.setLength(0);
-        leadLog.append("t_ms=").append(leadNs / 1_000_000L)
-               .append(" vx=").append(Math.round(vx * 10) / 10.0).append(" vy=").append(Math.round(vy * 10) / 10.0)
-               .append(" omega_deg=").append(Math.round(Math.toDegrees(omega) * 10) / 10.0)
-               .append(" lead_x=").append(Math.round(lx * 10) / 10.0).append(" lead_y=").append(Math.round(ly * 10) / 10.0)
-               .append(" aim_shift_deg=").append(Math.round(getMovingAimShiftDeg() * 10) / 10.0);
-        android.util.Log.d("ShotLead", leadLog.toString());
+        if (logLead) {
+            leadLog.setLength(0);
+            leadLog.append("t_ms=").append(leadNs / 1_000_000L)
+                   .append(" vx=").append(Math.round(vx * 10) / 10.0).append(" vy=").append(Math.round(vy * 10) / 10.0)
+                   .append(" omega_deg=").append(Math.round(Math.toDegrees(omega) * 10) / 10.0)
+                   .append(" lead_x=").append(Math.round(lx * 10) / 10.0).append(" lead_y=").append(Math.round(ly * 10) / 10.0)
+                   .append(" aim_shift_deg=").append(Math.round(getMovingAimShiftDeg() * 10) / 10.0);
+            android.util.Log.d("ShotLead", leadLog.toString());
+        }
     }
 
     /** Uses update()'s lead; if update() is not being called (or not yet), works one out from the raw velocity. */
