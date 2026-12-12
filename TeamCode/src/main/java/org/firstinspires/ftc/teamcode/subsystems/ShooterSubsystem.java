@@ -39,6 +39,14 @@ public class ShooterSubsystem extends Subsystem {
     private final LauncherSubsystem launcher;
     private final AutoAimSubsystem autoAim;
     private final TurretSubsystem turret;
+    private final PoseSource pose;
+
+    // Aim log (Dec 11, for "Blue aims a steady angle off"): one line under tag TurretAim every aimLogPeriodMs with
+    // everything the aim is worked out from and what the turret did with it. Read with: adb logcat -s TurretAim
+    // 0 = off.
+    public static int aimLogPeriodMs = 200;
+    private long lastAimLogNs = 0;
+    private final StringBuilder aimLog = new StringBuilder(220);
 
     private BooleanSupplier spinUp = () -> false;
     private boolean wasInNoAimZone = false;
@@ -56,6 +64,7 @@ public class ShooterSubsystem extends Subsystem {
                             String turretServoName, String turretEncoderMotorName, String turretAxonSignalName) {
         launcher = new LauncherSubsystem(hardwareMap, telemetry, flywheelMotorName);
         autoAim = new AutoAimSubsystem(pose);
+        this.pose = pose;
         turret = new TurretSubsystem(hardwareMap, turretServoName,
                 new FusedTurretAngleSource(hardwareMap, turretEncoderMotorName, turretAxonSignalName));
         // NaN (no pose, no manual speed) stays NaN, so the launcher still falls back to its own default.
@@ -147,6 +156,30 @@ public class ShooterSubsystem extends Subsystem {
         wasInNoAimZone = inNoAimZone;
         turret.update();
         launcher.update();   // pulls this loop's table speed from autoAim
+        logAim();
+    }
+
+    private static double r1(double v) { return Math.round(v * 10) / 10.0; }
+
+    private void logAim() {
+        long now = System.nanoTime();
+        if (aimLogPeriodMs <= 0 || (now - lastAimLogNs) / 1_000_000L < aimLogPeriodMs || !autoAim.isAvailable()) return;
+        lastAimLogNs = now;
+        aimLog.setLength(0);
+        aimLog.append("t_ms=").append(now / 1_000_000L)
+              .append(" alliance=").append(pose.getAlliance())
+              .append(" x=").append(r1(pose.getX())).append(" y=").append(r1(pose.getY()))
+              .append(" heading=").append(r1(Math.toDegrees(pose.getHeading())))
+              .append(" cell=").append(autoAim.getTargetCell())
+              .append(" target_x=").append(r1(autoAim.getTargetX())).append(" target_y=").append(r1(autoAim.getTargetY()))
+              .append(" dist=").append(r1(autoAim.getPollenDistance()))
+              .append(" aim=").append(r1(autoAim.getTurretTargetDeg()))
+              .append(" lead_shift=").append(r1(autoAim.getMovingAimShiftDeg()))
+              .append(" no_aim_zone=").append(autoAim.isInNoAimZone() ? 1 : 0)
+              .append(" turret_target=").append(r1(turret.getTargetDeg()))
+              .append(" turret_angle=").append(r1(turret.getAngleDeg()))
+              .append(" on_target=").append(turret.isOnTarget() ? 1 : 0);
+        android.util.Log.d("TurretAim", aimLog.toString());
     }
 
     @Override

@@ -84,7 +84,9 @@ public class Paths {
          *  as the Garden pickup spot, so the robot does not turn on the way here. (Dec 5: was 90; turret aim from
          *  here is now about +41 deg.) FAR_FLOWER is not straight ahead of it: pickupFarFlower() curves across,
          *  turns to 90 and then drives in. */
-        public static final Pose FAR = redPoseFactory.of(24, 121.7, -90);   // Dec 6: 2 in further +y (y was 119.7)
+        // Dec 11: y 124.7 (was 121.7 from Dec 6, 119.7 before): in Garden with Hive the far volley was taken too close to
+        // the Hive. The 18 in robot now reaches y 133.7, 7.8 in off the far wall.
+        public static final Pose FAR = redPoseFactory.of(24, 124.7, -90);
         public static final Pose FAR_FLOWER = redPoseFactory.of(48, 126, FAR_FLOWER_HEADING);   // Dec 10: 0.5 in further into the flower (y was 125.5 from Dec 6; 124 and 125 before that)
         /** Back on the Garden side, already facing the near flower. */
         public static final Pose NEAR = redPoseFactory.of(36, 12, NEAR_FLOWER_HEADING);
@@ -406,36 +408,26 @@ public class Paths {
                     .until(1, Interpolator.linear(FACING_ACROSS, FACING_DOWN)));
         }
 
-        // ---- Garden Side Only (Dec 10, Auto Menu): the routine for a partner whose auto needs the far side. After
-        // the red wall flower the robot goes back to the shoot pose (START), shoots, and parks in the bottom half of
-        // the LOADING ZONE. Not run on the robot yet. ----
+        // ---- Garden Side Only (Auto Menu; Dec 11 version): the routine for a partner whose auto needs the far side.
+        // After the red wall flower the robot drives to the bottom half of the LOADING ZONE and shoots from there
+        // if the Hive allows it. Not run on the robot yet. ----
 
-        /** Where Garden Side Only takes its last volley: the start spot, but 2 in off the audience wall. START itself
-         *  has the 18 in robot's back touching the wall, and a drive that ends in contact with a wall may never
-         *  finish. 2 in changes the shot by next to nothing. */
-        public static final Pose GARDEN_SIDE_SHOOT = redPoseFactory.of(36, 11, 90);
+        /** Where Garden Side Only parks, and shoots its flower balls from: PARK moved 2 in in +y. The 18 in robot
+         *  covers x 3-21, y 87-105: 10.7 in deep in the bottom half of the zone (y 94.3-106.1), 1.1 in short of the
+         *  top half. At y 96 the robot's centre is just out of the no-aim zone (it ends at y 94.33), so the turret
+         *  aims, at the far CELL. The other programs keep PARK. */
+        // Dec 11: facing -90 (was 90), toward the audience wall, like PARK_SHOOT: the turret then aims about +78 deg
+        // at the far CELL (it was about -102).
+        public static final Pose GARDEN_SIDE_PARK = redPoseFactory.of(12, 96, -90);
 
-        /** From the near flower lineup spot back to GARDEN_SIDE_SHOOT, about 38 in: the reverse of
-         *  startToNearFlowerLineup(). Turns from 180 back to 90 over the first 70 %, then holds 90 while the robot
-         *  backs down toward the audience wall. The shot is not taken at the lineup spot because y 48 is inside the
-         *  no-aim zone. */
-        public static Path nearFlowerLineupToGardenSideShoot() {
-            return line(NEAR_FLOWER_LINEUP, GARDEN_SIDE_SHOOT).heading(Interpolator.piecewise()
-                    .until(0.7, Interpolator.linear(FACING_RED_WALL, FACING_UP))
-                    .until(1, Interpolator.constant(FACING_UP)));
-        }
-
-        // Control point of gardenSideShootToParkBottom(): keeps the robot out in the field until it is past the red
-        // wall flower (centre at x 32.6 as it passes y 48, so its side is 23 in off the red wall), then lets it close
-        // on the red wall: x 24 at y 76, x 20 at y 85. Its other side never gets past x 42.5 (the Red HIVE frame starts
-        // at x 46, from y 51 up, and by then the centre is at x 32 or less).
-        private static final Pose gardenSideShootToParkBottomControl = redPoseFactory.of(34, 75, 0);
-
-        /** From GARDEN_SIDE_SHOOT to PARK, the bottom half of the LOADING ZONE (about 88 in), facing 90 the whole
-         *  way. It ends in the square below the zone that Red Garden with Hive keeps free for a partner that cannot
-         *  move, so it is not for that case. */
-        public static Path gardenSideShootToParkBottom() {
-            return curve(GARDEN_SIDE_SHOOT, gardenSideShootToParkBottomControl, PARK).constant(FACING_UP);
+        /** From the near flower lineup spot to GARDEN_SIDE_PARK: a straight line of about 51 in, up the field between
+         *  the red wall and the Red HIVE frame (x from 46; the robot's centre goes from x 28.5 to 12). Turns from 180
+         *  to -90 to its LEFT (a quarter turn) over the first 60 %: by then the centre is at x 18.6, so the corner
+         *  (12.7 in out) is still 5.9 in off the red wall; it then holds -90 to the end, side 3 in off the wall. */
+        public static Path nearFlowerLineupToGardenSidePark() {
+            return line(NEAR_FLOWER_LINEUP, GARDEN_SIDE_PARK).heading(Interpolator.piecewise()
+                    .until(0.6, Interpolator.linear(Math.toRadians(-180), FACING_DOWN))   // -180 is 180: turn left
+                    .until(1, Interpolator.constant(FACING_DOWN)));
         }
     }
     public static class RedFlowerPaths {
@@ -545,85 +537,8 @@ public class Paths {
             return line(POSE_SHOOT_RED_FLOWER, POSE_PARK_RED_FLOWER).reverseTangent();
         }
     }
-    // Blue Garden auto paths (Dec 6): a copy of RedGardenPaths rotated 180 deg about the field centre (70.75, 70.75).
-    // Every pose is written with the RED numbers and blue180 turns it (x -> 141.5 - x, y -> 141.5 - y, heading + 180),
-    // so to copy a Red change over, repeat the same numbers here. The headings inside the paths are Red's + 180 too.
-    // A rotation keeps left and right the same, so the robot and turret turn the same way round as on Red.
-    // See RedGardenPaths for what each pose, control point and path is for.
-    public static class BlueGardenPaths {
-
-        private static final double FAR_FLOWER_HEADING = 90;
-        private static final double NEAR_FLOWER_HEADING = Math.toDegrees(Math.atan2(48 - 12, 12 - 36));
-
-        public static final Pose START = blue180.of(36, 9, 90);
-        public static final Pose WALL = blue180.of(13, 14, -97.5);
-        public static final Pose FAR = blue180.of(24, 121.7, -90);
-        public static final Pose FAR_FLOWER = blue180.of(48, 125.5, FAR_FLOWER_HEADING);
-        public static final Pose NEAR = blue180.of(36, 12, NEAR_FLOWER_HEADING);
-        public static final Pose NEAR_FLOWER = blue180.of(12, 48, NEAR_FLOWER_HEADING);
-        public static final Pose PARK = blue180.of(12, 94, 90);
-
-        private static final Pose gardenPickupControl = blue180.of(13, 32, 0);
-
-        public static Path gardenPickup() {
-            final double up = Math.toRadians(90 + 180), across = Math.toRadians(180), tilted = Math.toRadians(-97.5 + 180);
-            return curve(START, gardenPickupControl, WALL).heading(Interpolator.piecewise()
-                    .until(0.1, Interpolator.constant(up))
-                    .until(0.4, Interpolator.linear(up, across))
-                    .until(0.7, Interpolator.linear(across, tilted))
-                    .until(1, Interpolator.constant(tilted)));
-        }
-
-        private static final Pose wallToFarControl = blue180.of(15, 105, 0);
-
-        public static Path wallToFar() {
-            return curve(WALL, wallToFarControl, FAR).linear(WALL, FAR);
-        }
-
-        private static final Pose farFlowerControl = blue180.of(48, 102, 0);
-
-        private static final double FACING_DOWN = Math.toRadians(-90 + 180), FACING_ACROSS = Math.toRadians(180), FACING_UP = Math.toRadians(90 + 180);
-
-        public static Path pickupFarFlower() {
-            return curve(FAR, farFlowerControl, FAR_FLOWER).heading(Interpolator.piecewise()
-                    .until(0.35, Interpolator.linear(FACING_DOWN, FACING_ACROSS))
-                    .until(0.7, Interpolator.linear(FACING_ACROSS, FACING_UP))
-                    .until(1, Interpolator.constant(FACING_UP)));
-        }
-
-        public static Path farFlowerToFar() {
-            return curve(FAR_FLOWER, farFlowerControl, FAR).heading(Interpolator.piecewise()
-                    .until(0.3, Interpolator.constant(FACING_UP))
-                    .until(0.65, Interpolator.linear(FACING_UP, FACING_ACROSS))
-                    .until(1, Interpolator.linear(FACING_ACROSS, FACING_DOWN)));
-        }
-
-        public static Path farToNear() {
-            return line(FAR, NEAR).linear(FAR, NEAR);
-        }
-
-        public static Path pickupNearFlower() {
-            return line(NEAR, NEAR_FLOWER).constant(NEAR);
-        }
-
-        public static Path nearFlowerToNear() {
-            return line(NEAR_FLOWER, NEAR).constant(NEAR);
-        }
-
-        public static Path farToPark() {
-            return line(FAR, PARK).heading(Interpolator.piecewise()
-                    .until(0.5, Interpolator.linear(FACING_DOWN, FACING_ACROSS))
-                    .until(1, Interpolator.linear(FACING_ACROSS, FACING_UP)));
-        }
-
-        public static Path nearToPark() {
-            return line(NEAR, PARK).linear(NEAR, PARK);
-        }
-
-        public static Path farFlowerToPark() {
-            return curve(FAR_FLOWER, farFlowerControl, PARK).constant(PARK);
-        }
-    }
+    // Blue (Dec 11): there is no BlueGardenPaths any more. The Blue programs are the Red programs run in a frame
+    // turned 180 deg about the field centre, so they drive RedGardenPaths and RedFlowerPaths as they are.
     public static class BlueFlowerPaths {
         
         private final Pose pickupBlueFlowerControl1 = bluePoseFactory.of(47, 117.5, 0);

@@ -46,9 +46,9 @@ import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
 //   Flower             RedFlowerAutonomous, but it waits at the far wall until the camera sees the Hive tipped
 //                      toward the far side (instead of a fixed 15 s): then preload volley, far flower pickup, and
 //                      the flower balls shot from the park spot in the top half. No tip by 15 s after Play: it parks without shooting.
-//   Garden Side Only   NEW, not run on the robot yet: preload volley, Garden corner pickup and volley, red wall
-//                      flower, back to the shoot spot, a volley only if the camera sees our cell up and still, park
-//                      in the bottom half.
+//   Garden Side Only   NEW, not run on the robot yet: preload volley, Hive look, Garden corner pickup and volley
+//                      (skipped if the Hive tipped), red wall flower, park in the bottom half, and a volley from
+//                      there only if the camera sees the cell up and still.
 // There is no Garden Push here: a partner that cannot move is pushed into the LOADING ZONE in TELEOP, and AUTO runs
 // Garden with Hive (the Red Garden Push program is still on the Driver Station).
 // The timings below are COPIES of those programs' numbers: a tuning change there has to be repeated here.
@@ -116,12 +116,12 @@ public class AutoMenuAutonomous extends ModularOpMode {
     private static final long GARDEN_INTAKE_AFTER_RETRACT_MS = 750;
     private static final long FIRST_VOLLEY_GATE_OPEN_MS = 1000;   // do not go below about 900
     private static final long CORNER_GATE_OPEN_MS = 1200;
-    private static final long FLOWER_PICKUP_BAR_DOWN_MS = 0;
+    private static final long FLOWER_PICKUP_BAR_DOWN_MS = 300;   // Dec 11: 300 (was 0): the wall flower pickup was a little too short
     private static final long FLOWER_PULL_IN_MS = 500;
     private static final long FLOWER_INTAKE_AFTER_DRIVE_MS = 1500;
     // Far flower: the wait in the flower is 500, as in RedGardenAutoWithHive (1000 was tried on Dec 10 and taken back).
     // Dec 10, this program only: the intake and belt run 0.5 s longer after leaving it (RedGardenAutoWithHive: 1500).
-    private static final long FAR_FLOWER_PICKUP_WAIT_MS = 500;
+    private static final long FAR_FLOWER_PICKUP_WAIT_MS = 800;   // Dec 11: 800 (was 500): the far flower pickup was a little too short
     private static final long FAR_FLOWER_INTAKE_AFTER_DRIVE_MS = 2000;
     private static final double FAR_PRE_SPIN_VELOCITY = 1320;    // drive to the far shoot pose (shot speed 1326)
     private static final double PARK_PRE_SPIN_VELOCITY = 1335;   // back-out to PARK_SHOOT (shot speed 1344)
@@ -129,7 +129,9 @@ public class AutoMenuAutonomous extends ModularOpMode {
     private static final long HIVE_PRE_SHOT_DELAY_MS = 200;
 
     // ---- Garden Side Only ----
-    private static final long GARDEN_SIDE_RETURN_DEADLINE_MS = 3500;   // lineup spot back to the shoot spot, 38 in
+    // Lineup spot to the park spot, 51 in with a quarter turn. Dec 11: 7000 (was 5000), so that a slow drive is not
+    // cut off short of the zone.
+    private static final long GARDEN_SIDE_PARK_DEADLINE_MS = 7000;
 
     // ---- Flower: the wait for the Hive to tip (Dec 10) ----
     // The robot waits at the start spot until the camera sees our far-side cell up and holding still, which means the
@@ -344,29 +346,47 @@ public class AutoMenuAutonomous extends ModularOpMode {
                 tasks.autoGetLaunchAllTask());
     }
 
-    /** NEW (Dec 10), for a partner whose auto needs the far side: everything stays on the Garden side until the park.
-     *  Preload volley, Garden corner pickup and volley, red wall flower, back to the shoot spot (the start spot, 2 in
-     *  off the wall), a look at the Hive and a volley only if our cell is up, then the bottom half of the LOADING
-     *  ZONE. */
+    /** For a partner whose auto needs the far side: everything stays on the Garden side until the park (Dec 11
+     *  version; not run on the robot yet).
+     *   1. Preload volley from the start spot, then a look at the Hive (HiveStartLook, as Garden with Hive).
+     *   2. Hive tipped by that volley: straight to the red wall flower. Not tipped: Garden corner pickup and volley
+     *      first, then the red wall flower.
+     *   3. Park in the bottom half of the LOADING ZONE (GARDEN_SIDE_PARK).
+     *   4. From the park spot, look at the cell the turret is aimed at there, the far one (HiveUpLook, 1 s): up and
+     *      still = shoot the flower balls into it; down, tipping or unreadable = no shot. No camera: shoot. */
     private Task gardenSideOnlyRoutine() {
         tasks.setLauncherAtSpeedTolerance(HIVE_LAUNCHER_AT_SPEED_TOLERANCE);
         tasks.setPreShotDelayMs(HIVE_PRE_SHOT_DELAY_MS);
         return new SequentialTask(
+                // 1. The camera is switched on (FAST) so that frames are coming in when the look starts.
+                new InstantTask(() -> hive.setMode(Mode.FAST)),
                 tasks.autoGetLaunchAllTask(FIRST_VOLLEY_GATE_OPEN_MS),
-                gardenCornerVolley(),
-                gardenCornerToNearFlowerLineup(),
+                new InstantTask(() -> hive.saveFrame("hive-start-spot")),
+                new InstantTask(startLook::begin),
+                new WaitUntilTask(startLook::isDone),
+                new InstantTask(() -> hive.setMode(Mode.OFF)),
+
+                // 2. To the lineup spot in front of the red wall flower, by the Garden corner or straight there.
+                new DeferredTask(() -> startLook.isTipped()
+                        ? new ParallelTask(
+                                new FollowPathTask(follower, RedGardenPaths.startToNearFlowerLineup()),
+                                tasks.autoGetPollenBarDownTask())
+                        : new SequentialTask(
+                                gardenCornerVolley(),
+                                gardenCornerToNearFlowerLineup())),
                 flowerDriveIn(RedGardenPaths.lineupToNearFlowerHive(),
                         NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS),
-                // Back out and return to the shoot spot. The flywheel stays at rest (the camera cannot read the Hive's
-                // tags while it spins) and the camera is switched on for the look that follows.
+
+                // 3. Back out and drive to the park spot. The flywheel stays at rest (the camera cannot read the
+                //    Hive's tags while it spins) and the camera is switched on for the look that follows.
                 flowerBackOut(new SequentialTask(
                         new FollowPathTask(follower, RedGardenPaths.nearFlowerToLineupHive()),
                         new InstantTask(() -> hive.setMode(Mode.FAST)),
                         // Given up after the deadline, so a robot held up short of the spot still carries on.
-                        new FollowPathTask(follower, RedGardenPaths.nearFlowerLineupToGardenSideShoot())
-                                .raceWith(new SleepTask(GARDEN_SIDE_RETURN_DEADLINE_MS)))),
-                // Is our cell up and holding still (HiveUpLook, 1 s)? Then shoot the flower balls into it. If it
-                // is down, tipping, or cannot be read: keep the balls and go and park. No camera: shoot.
+                        new FollowPathTask(follower, RedGardenPaths.nearFlowerLineupToGardenSidePark())
+                                .raceWith(new SleepTask(GARDEN_SIDE_PARK_DEADLINE_MS)))),
+
+                // 4. The look, then the volley if the cell is up. The robot stays parked either way.
                 tasks.autoGetWaitForTurretTask(),
                 new InstantTask(upLook::begin),
                 new WaitUntilTask(upLook::isDone),
@@ -374,8 +394,7 @@ public class AutoMenuAutonomous extends ModularOpMode {
                     hive.saveFrame("hive-last-volley");
                     hive.setMode(Mode.OFF);
                 }),
-                new DeferredTask(() -> upLook.isUp() ? tasks.autoGetLaunchAllTask() : new InstantTask(() -> { })),
-                new FollowPathTask(follower, RedGardenPaths.gardenSideShootToParkBottom()));
+                new DeferredTask(() -> upLook.isUp() ? tasks.autoGetLaunchAllTask() : new InstantTask(() -> { })));
     }
 
     /** RedFlowerAutonomous, but instead of its fixed wait it waits for the Hive to tip toward the far side (Dec 10).

@@ -83,7 +83,7 @@ public class TurretSubsystem extends Subsystem {
     public static double toleranceDeg = 0.75;    // inside this (and slow) the servo holds idleHoldPower and isOnTarget() is true
     public static double idleHoldPower = 0.001;  // tiny power held when on target; far too small to move the turret
     public static double unwindingDeg = 90;      // error above this is reported as UNWINDING
-    public static double aimHysteresisDeg = 10;  // how far past the seam the target goes before the turret unwinds
+    public static double aimHysteresisDeg = 30;  // how far past the seam, on either side, the target goes before the turret unwinds (Dec 11: was 10)
 
     // Rubber band on the wire umbilical (added Dec 10 2026). It pulls the harness toward the robot body and so pulls
     // the turret back toward its slack spot, harder the farther the turret is turned. springPowers[i] is the servo

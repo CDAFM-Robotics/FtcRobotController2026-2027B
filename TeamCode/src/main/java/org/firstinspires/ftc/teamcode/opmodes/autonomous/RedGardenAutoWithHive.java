@@ -57,6 +57,13 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     private AutoAimSubsystem autoAimSubsystem;
     private TurretSubsystem turretSubsystem;
 
+    // Blue runs this same program (see the Blue subclass): the Follower is given the same Red poses and drives the
+    // same Red paths, in a frame turned 180 deg about the field centre (70.75, 70.75), which is how Blue's side of
+    // the field looks from Blue's start. Only what needs the true field pose is told it turned back, through
+    // poseSource: the auto-aim, the TurretAim log and the pose saved for TeleOp. On Red nothing changes.
+    protected Alliance alliance() { return Alliance.RED; }
+    private FollowerPoseSource poseSource;
+
     // ---- Hive camera (Dec 6) ----
     // The turret camera reports which side of our Hive is up. Checking starts only after the first volley: the camera
     // is OFF in INIT, for the first volley (which shoots without waiting) and for the drive into the corner.
@@ -189,7 +196,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         registerSubsystem(launcherSubsystem);
         // Turret: the same two subsystems, built and registered the same way as in Competition TeleOp, and driven by
         // the same updateTurret() below. The only difference is where the pose comes from (the Follower).
-        autoAimSubsystem = new AutoAimSubsystem(new FollowerPoseSource(follower, Alliance.RED));
+        poseSource = new FollowerPoseSource(follower, this::alliance, () -> alliance() == Alliance.BLUE);
+        autoAimSubsystem = new AutoAimSubsystem(poseSource);
         registerSubsystem(autoAimSubsystem);
         turretSubsystem = new TurretSubsystem(hardwareMap, "pollenLauncherServo",
                 new FusedTurretAngleSource(hardwareMap, "frontRightDriveMotor", "pollenLauncherServoVoltage"));
@@ -199,7 +207,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         tasks.setLauncherAtSpeedTolerance(LAUNCHER_AT_SPEED_TOLERANCE);   // shots wait for the full target velocity
         tasks.setPreShotDelayMs(PRE_SHOT_DELAY_MS);
 
-        hive = new HiveVisionSubsystem(hardwareMap, HiveVisionSubsystem.Alliance.RED);
+        hive = new HiveVisionSubsystem(hardwareMap, alliance() == Alliance.BLUE
+                ? HiveVisionSubsystem.Alliance.BLUE : HiveVisionSubsystem.Alliance.RED);
         hive.setMode(Mode.OFF);    // no Hive checking until the first volley is done
         registerSubsystem(hive);
 
@@ -329,7 +338,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         if (hive.getFramesProcessed() != startLastFrame) {   // at most one camera frame a loop
             startLastFrame = hive.getFramesProcessed();
             double pitch = hive.getLastPitchDeg();
-            if (hive.getLastSeenSide() == HiveSide.RED_AUDIENCE && !Double.isNaN(pitch)) {
+            if (hive.getLastSeenSide() == startLookSide() && !Double.isNaN(pitch)) {
                 startGoodFrames++;
                 startLastSeenSec = t;
                 startReadings.add(new double[] {t, pitch});
@@ -520,8 +529,15 @@ public class RedGardenAutoWithHive extends ModularOpMode {
 
     /** The cell the turret follows: the one on the robot's half of the field. */
     private HiveSide aimedAt() {
-        return autoAimSubsystem.getTargetCell() == AutoAimSubsystem.CellSide.AUDIENCE
-                ? HiveSide.RED_AUDIENCE : HiveSide.RED_SCORING;
+        boolean audience = autoAimSubsystem.getTargetCell() == AutoAimSubsystem.CellSide.AUDIENCE;
+        if (alliance() == Alliance.RED) return audience ? HiveSide.RED_AUDIENCE : HiveSide.RED_SCORING;
+        return audience ? HiveSide.BLUE_AUDIENCE : HiveSide.BLUE_SCORING;
+    }
+
+    /** The cell watched from the start spot. Red starts on the audience side; Blue, turned 180 deg, starts on the
+     *  far side, so its near cell is the far one (as in Auto Menu). */
+    private HiveSide startLookSide() {
+        return alliance() == Alliance.RED ? HiveSide.RED_AUDIENCE : HiveSide.BLUE_SCORING;
     }
 
     /** Tells the Hive vision where the camera is aimed, then shows and logs what it reports. */
@@ -553,7 +569,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
             RobotLog.dd("HiveAuto",
                     "t=%.2f %s | %s | frame %d: %s | seen %.1f s ago | pose (%.1f, %.1f) | aimed at %s, turret %s, %s",
                     hiveClock.seconds(), started ? "run" : "init", report, hive.getFramesProcessed(),
-                    hive.getLastFrameText(), hive.getSecSinceSeen(), x, y, aimedAt,
+                    hive.getLastFrameText(), hive.getSecSinceSeen(), poseSource.getX(), poseSource.getY(), aimedAt,
                     turretSubsystem.isOnTarget() ? "on target" : "moving", looking ? "LOOKING (no tags = down)" : "not looking");
         }
     }
@@ -575,8 +591,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
     /** One line per loop in the robot log, so the aim can be checked after a run (grep TurretAim). */
     private void logTurretAim(String phase) {
         android.util.Log.d("TurretAim", String.format("%s t_ms=%d x=%.1f y=%.1f h=%.1f aim=%.1f target=%.1f angle=%.1f power=%.2f on_target=%d",
-                phase, System.nanoTime() / 1_000_000L, follower.pose().x(), follower.pose().y(),
-                Math.toDegrees(follower.pose().heading()), autoAimSubsystem.getTurretTargetDeg(),
+                phase, System.nanoTime() / 1_000_000L, poseSource.getX(), poseSource.getY(),
+                Math.toDegrees(poseSource.getHeading()), autoAimSubsystem.getTurretTargetDeg(),
                 turretSubsystem.getTargetDeg(), turretSubsystem.getAngleDeg(), turretSubsystem.getPower(),
                 turretSubsystem.isOnTarget() ? 1 : 0));
     }
@@ -612,6 +628,8 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         addTurretTelemetry();
         follower.update();
         logTurretAim("run");
-        PoseStorage.saveFromAutonomous(follower.pose(), Alliance.RED);   // TeleOp picks this up at INIT
+        // TeleOp picks this up at INIT: the true field pose and the alliance.
+        PoseStorage.save(poseSource.getX(), poseSource.getY(), poseSource.getHeading(), alliance(),
+                PoseStorage.Source.AUTONOMOUS);
     }
 }
