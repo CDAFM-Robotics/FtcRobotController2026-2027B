@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes.testing;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
@@ -42,6 +43,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  * (same fields as in Panels). With the gate open the shooting value is a fraction of TransferSubsystem.beltMaxVelocity.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Whole Bot Test", group = "Testing")
 public class WholeBotTest extends ModularOpMode {
 

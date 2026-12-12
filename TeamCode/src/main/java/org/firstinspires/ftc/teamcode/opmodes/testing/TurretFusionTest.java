@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.devices.AxonTurretAngleSource;
@@ -26,6 +27,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TurretSubsystem;
  * picking the wrong half - check gearRatio and the home. The angle counting the wrong way means reversed is flipped.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Turret Fusion Test", group = "Testing")
 public class TurretFusionTest extends ModularOpMode {
 

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.opmodes.utility;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
@@ -8,6 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
  * reaches a few hundred ticks/s; the transfer and gate are not driven, so nothing is launched.
  * See {@link MotorCheckBase}.
  */
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Flywheel Encoder Check", group = "Utility")
 public class FlywheelEncoderCheck extends MotorCheckBase {
     public FlywheelEncoderCheck() {

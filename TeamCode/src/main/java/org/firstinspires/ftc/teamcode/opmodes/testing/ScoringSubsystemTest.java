@@ -1,11 +1,14 @@
 package org.firstinspires.ftc.teamcode.opmodes.testing;
 
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
 import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
+
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 
 @TeleOp(name = "Scoring Subsystems Test", group = "Testing")
 public class ScoringSubsystemTest extends ModularOpMode {

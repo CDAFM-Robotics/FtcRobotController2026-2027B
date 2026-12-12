@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmodes.testing.archived;
 
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
@@ -12,6 +13,7 @@ import org.firstinspires.ftc.teamcode.subsystems.LauncherSubsystem;
  * gp1 RB: flywheel on/off. gp1 dpad up/down: target speed +/-20 ticks/s. gp1 B: clear the offset.
  * Gains (kS, kV, kP, kI) are live in Panels under LauncherSubsystem; the velocity graph is on Panels too.
  */
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Launcher Pollen only Subsystem Test", group = "Testing")
 public class LauncherSubsystemTest extends ModularOpMode {
 

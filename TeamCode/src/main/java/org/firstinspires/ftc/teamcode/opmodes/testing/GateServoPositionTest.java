@@ -5,6 +5,7 @@ import android.util.Log;
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.devices.actuators.ServoDevice;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
@@ -32,6 +33,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
  * lost when the OpMode stops; every change is also written to the log under the tag GateServoTest.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Gate Servo Position Test", group = "Testing")
 public class GateServoPositionTest extends OpMode {
 

@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
@@ -32,6 +33,7 @@ import java.util.List;
  *
  * Every loop logs {@code TurretEncoderCheck: t_ms power counts volts}; the last line is {@code RESULT ...}.
  */
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Turret Encoder Check", group = "Utility")
 public class TurretEncoderCheck extends OpMode {
 

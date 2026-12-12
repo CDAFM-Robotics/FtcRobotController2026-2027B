@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes.testing;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.devices.AxonTurretAngleSource;
@@ -30,6 +31,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TurretSubsystem;
  *     without overshoot. Y toggles a sweep between -sweepDeg and +sweepDeg to check it repeatably.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Turret Calibration", group = "Testing")
 public class TurretCalibration extends ModularOpMode {
 

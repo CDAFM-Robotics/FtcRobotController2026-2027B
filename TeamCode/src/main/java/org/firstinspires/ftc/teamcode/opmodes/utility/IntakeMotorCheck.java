@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.opmodes.utility;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
@@ -8,6 +9,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
  * watch that it turns; the motor current is reported as a sign that it is connected.
  * See {@link MotorCheckBase}.
  */
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Intake Motor Check", group = "Utility")
 public class IntakeMotorCheck extends MotorCheckBase {
     public IntakeMotorCheck() {

@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.opmodes.testing;
 import android.util.Log;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.CRServo;
@@ -14,6 +15,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
  * Also grabs and drives the turret servo ("pollenLauncherServo") - the Axon's feedback is powered from the servo
  * port's 5V rail, so this guarantees the servo is initialised and energised while we read. gp1 left stick X jogs it.
  */
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Analog Voltage Probe", group = "Testing")
 public class AnalogVoltageProbe extends LinearOpMode {
 

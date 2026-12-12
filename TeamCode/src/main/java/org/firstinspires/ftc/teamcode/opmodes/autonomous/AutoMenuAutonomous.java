@@ -47,8 +47,7 @@ import org.firstinspires.ftc.teamcode.util.PoseStorage.Alliance;
 //                      toward the far side (instead of a fixed 15 s): then preload volley, far flower pickup, and
 //                      the flower balls shot from the park spot in the top half. No tip by 15 s after Play: it parks without shooting.
 //   Garden Side Only   NEW, not run on the robot yet: preload volley, Hive look, Garden corner pickup and volley
-//                      (skipped if the Hive tipped), red wall flower, park in the bottom half, and a volley from
-//                      there only if the camera sees the cell up and still.
+//                      (skipped if the Hive tipped), red wall flower, park in the bottom half with the flower balls.
 // There is no Garden Push here: a partner that cannot move is pushed into the LOADING ZONE in TELEOP, and AUTO runs
 // Garden with Hive (the Red Garden Push program is still on the Driver Station).
 // The timings below are COPIES of those programs' numbers: a tuning change there has to be repeated here.
@@ -95,7 +94,6 @@ public class AutoMenuAutonomous extends ModularOpMode {
     private TurretSubsystem turretSubsystem;
     private HiveVisionSubsystem hive;
     private HiveStartLook startLook;
-    private HiveUpLook upLook;
     private HiveUpLook tipLook;
     private boolean flowerTipSeen = false;
     private String flowerTipText = "";
@@ -179,10 +177,9 @@ public class AutoMenuAutonomous extends ModularOpMode {
         tasks.setTurretOnTarget(turretSubsystem::isOnTarget);   // shots wait for the turret
 
         hive = new HiveVisionSubsystem(hardwareMap, hiveAlliance());
-        hive.setMode(Mode.OFF);    // switched on only for the looks: Garden with Hive after its first volley, Garden Side Only before its last
+        hive.setMode(Mode.OFF);    // switched on only for the looks: Garden with Hive and Garden Side Only after the first volley, Flower while it waits for the tip
         registerSubsystem(hive);
         startLook = new HiveStartLook(hive, launcherSubsystem::getPollenCurrentVelocity, this::aimedAt);
-        upLook = new HiveUpLook(hive, this::aimedAt, "last volley");
         tipLook = new HiveUpLook(hive, this::aimedAt, "waiting for the tip");
 
         applySelection();   // start pose for the choice remembered from last time
@@ -351,9 +348,7 @@ public class AutoMenuAutonomous extends ModularOpMode {
      *   1. Preload volley from the start spot, then a look at the Hive (HiveStartLook, as Garden with Hive).
      *   2. Hive tipped by that volley: straight to the red wall flower. Not tipped: Garden corner pickup and volley
      *      first, then the red wall flower.
-     *   3. Park in the bottom half of the LOADING ZONE (GARDEN_SIDE_PARK).
-     *   4. From the park spot, look at the cell the turret is aimed at there, the far one (HiveUpLook, 1 s): up and
-     *      still = shoot the flower balls into it; down, tipping or unreadable = no shot. No camera: shoot. */
+     *   3. Park in the bottom half of the LOADING ZONE (GARDEN_SIDE_PARK), keeping the flower balls. */
     private Task gardenSideOnlyRoutine() {
         tasks.setLauncherAtSpeedTolerance(HIVE_LAUNCHER_AT_SPEED_TOLERANCE);
         tasks.setPreShotDelayMs(HIVE_PRE_SHOT_DELAY_MS);
@@ -377,24 +372,14 @@ public class AutoMenuAutonomous extends ModularOpMode {
                 flowerDriveIn(RedGardenPaths.lineupToNearFlowerHive(),
                         NEAR_FLOWER_PICKUP_DEADLINE_MS, FLOWER_PICKUP_BAR_DOWN_MS),
 
-                // 3. Back out and drive to the park spot. The flywheel stays at rest (the camera cannot read the
-                //    Hive's tags while it spins) and the camera is switched on for the look that follows.
+                // 3. Back out and drive to the park spot, and stay there with the flower balls. Dec 11: no look and no
+                //    volley from the park spot any more (22:28 run: from there the far cell's tags are at the bottom
+                //    edge of the picture, 1 tag in 2 of 11 frames, so the look could not answer).
                 flowerBackOut(new SequentialTask(
                         new FollowPathTask(follower, RedGardenPaths.nearFlowerToLineupHive()),
-                        new InstantTask(() -> hive.setMode(Mode.FAST)),
                         // Given up after the deadline, so a robot held up short of the spot still carries on.
                         new FollowPathTask(follower, RedGardenPaths.nearFlowerLineupToGardenSidePark())
-                                .raceWith(new SleepTask(GARDEN_SIDE_PARK_DEADLINE_MS)))),
-
-                // 4. The look, then the volley if the cell is up. The robot stays parked either way.
-                tasks.autoGetWaitForTurretTask(),
-                new InstantTask(upLook::begin),
-                new WaitUntilTask(upLook::isDone),
-                new InstantTask(() -> {
-                    hive.saveFrame("hive-last-volley");
-                    hive.setMode(Mode.OFF);
-                }),
-                new DeferredTask(() -> upLook.isUp() ? tasks.autoGetLaunchAllTask() : new InstantTask(() -> { })));
+                                .raceWith(new SleepTask(GARDEN_SIDE_PARK_DEADLINE_MS)))));
     }
 
     /** RedFlowerAutonomous, but instead of its fixed wait it waits for the Hive to tip toward the far side (Dec 10).
@@ -559,7 +544,6 @@ public class AutoMenuAutonomous extends ModularOpMode {
         telemetry.addData("Hive", report);
         if (hive.isConnected()) telemetry.addData("Hive camera exposure", HiveVisionSubsystem.getCameraSettingText());
         if (!startLook.getResultText().isEmpty()) telemetry.addData("Hive check", startLook.getResultText());
-        if (!upLook.getResultText().isEmpty()) telemetry.addData("Hive check", upLook.getResultText());
         if (!tipLook.getResultText().isEmpty()) telemetry.addData("Hive check", tipLook.getResultText());
         if (!flowerTipText.isEmpty()) telemetry.addData("Flower", flowerTipText);
 

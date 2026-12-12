@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes.testing;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.subsystems.IntakeSubsystem;
@@ -26,6 +27,7 @@ import org.firstinspires.ftc.teamcode.subsystems.TransferSubsystem;
  * The flywheel does not run here, so an open gate lets balls roll out instead of launching them.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Full Light Test", group = "Testing")
 public class FullLightTest extends ModularOpMode {
 

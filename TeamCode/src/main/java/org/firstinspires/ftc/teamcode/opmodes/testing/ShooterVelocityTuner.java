@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmodes.testing;
 
 import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.teamcode.subsystems.AutoAimSubsystem;
@@ -37,6 +38,7 @@ import org.firstinspires.ftc.teamcode.util.LoopProfiler;
  * (alliance picked and a position reset done) and is refused inside the no-aim zone.
  */
 @Configurable
+@Disabled   // Dec 11 2026: hidden for competition; remove this line to use it
 @TeleOp(name = "Shooter Velocity Tuner", group = "Testing")
 public class ShooterVelocityTuner extends ModularOpMode {
 
