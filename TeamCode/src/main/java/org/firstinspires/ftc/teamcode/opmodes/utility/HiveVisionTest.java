@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.opmodes.utility;
 
+import com.bylazar.configurables.annotations.Configurable;
 import com.cdarobotics.cdalib.opmodes.ModularOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.Utility;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -23,11 +24,11 @@ import org.firstinspires.ftc.teamcode.subsystems.HiveVisionSubsystem.Mode;
  *
  * EXPOSURE SWEEP (Dec 6), after Start, robot parked and the camera on a raised cell:
  *          gp1 X (Square on a PlayStation controller) = run the sweep: automatic exposure, then each fixed exposure in SWEEP_EXPOSURES_MS at the gain set
- *                  in Panels (HiveVisionSubsystem.gain). Each one is held about 1.5 s; the table shows, for each, the
+ *                  in Panels (sweepGain, in this program). Each one is held about 1.5 s; the table shows, for each, the
  *                  share of frames that had tags and the average number of tags read (of 4). About 20 s in all.
  *          gp1 B (Circle on a PlayStation controller) = use the suggested value AND SAVE IT ON THE ROBOT
- *                  (HiveVisionSubsystem.CAMERA_FILE). Every program that uses the Hive camera loads it from then on,
- *                  across restarts and deploys.
+ *                  (HiveVisionSubsystem.CAMERA_FILE). Every program that uses the Hive camera reads it once in INIT
+ *                  from then on, across restarts and deploys, and sends it to the camera once pictures are arriving.
  *          gp1 Share / Back = delete the saved value; the default in the code is used again.
  *          "Exposure in use" shows the value and whether it is saved on the robot or the code default.
  * Suggested value = the second-shortest exposure of those that read tags in at least 95 % of frames, at least one tag
@@ -42,6 +43,7 @@ import org.firstinspires.ftc.teamcode.subsystems.HiveVisionSubsystem.Mode;
  */
 // Dec 11: moved from testing and made a @Utility program (Utility menu of the Driver Station, SDK 11.2); it is how
 // the Hive camera exposure is set and saved.
+@Configurable
 @Utility(name = "Hive Camera Exposure", description = "Exposure sweep for the Hive camera; saves the chosen value on the robot")
 public class HiveVisionTest extends ModularOpMode {
 
@@ -55,6 +57,7 @@ public class HiveVisionTest extends ModularOpMode {
     private final ElapsedTime logTimer = new ElapsedTime();
 
     // ---- exposure sweep ----
+    public static int sweepGain = HiveVisionSubsystem.DEFAULT_GAIN;   // the gain the sweep runs at and saves (Panels can change it, here only)
     private static final double[] SWEEP_EXPOSURES_MS = { 0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 33 };   // 0 = automatic
     private static final double SWEEP_SETTLE_SEC = 0.5;    // after a change: frames taken with the old setting are skipped
     private static final double SWEEP_MEASURE_SEC = 1.0;
@@ -124,20 +127,20 @@ public class HiveVisionTest extends ModularOpMode {
         if (gamepad1.bWasPressed() && sweepStep < 0) {
             if (!sweepDone || Double.isNaN(suggestedMs)) {
                 saveMessage = "nothing to save: run the sweep first (X / Square), and it must suggest a value";
-            } else if (!hive.setExposure(suggestedMs, HiveVisionSubsystem.gain)) {
+            } else if (!hive.setExposure(suggestedMs, sweepGain)) {
                 saveMessage = "NOT saved: the camera refused " + exposureName(suggestedMs);
-            } else if (!HiveVisionSubsystem.saveCamera(suggestedMs, HiveVisionSubsystem.gain)) {
+            } else if (!hive.saveCamera(suggestedMs, sweepGain)) {
                 saveMessage = "in use now, but NOT SAVED: could not write " + HiveVisionSubsystem.CAMERA_FILE;
             } else {
-                saveMessage = "SAVED on the robot: " + HiveVisionSubsystem.getCameraSettingText();
+                saveMessage = "SAVED on the robot: " + hive.getCameraSettingText();
             }
             com.qualcomm.robotcore.util.RobotLog.dd("HiveTest", "exposure: %s", saveMessage);
         }
         // Share / Back: delete the saved value; the code default is in use again.
         if (gamepad1.backWasPressed() && sweepStep < 0) {
-            HiveVisionSubsystem.deleteSavedCamera();
-            hive.setExposure(HiveVisionSubsystem.exposureMs, HiveVisionSubsystem.gain);
-            saveMessage = "saved value deleted; in use: " + HiveVisionSubsystem.getCameraSettingText();
+            hive.deleteSavedCamera();
+            hive.setExposure(hive.getExposureMs(), hive.getGain());
+            saveMessage = "saved value deleted; in use: " + hive.getCameraSettingText();
             com.qualcomm.robotcore.util.RobotLog.dd("HiveTest", "exposure: %s", saveMessage);
         }
         if (sweepStep < 0) return;
@@ -164,7 +167,7 @@ public class HiveVisionTest extends ModularOpMode {
         sweepHitShare[sweepStep] = sweepFrames > 0 ? (double) sweepHits / sweepFrames : 0;
         sweepAvgTags[sweepStep] = sweepFrames > 0 ? (double) sweepTags / sweepFrames : 0;
         com.qualcomm.robotcore.util.RobotLog.dd("HiveTest", "sweep %s gain %d: %d frames, %.0f %% with tags, %.1f tags on average",
-                exposureName(SWEEP_EXPOSURES_MS[sweepStep]), HiveVisionSubsystem.gain, sweepFrames,
+                exposureName(SWEEP_EXPOSURES_MS[sweepStep]), sweepGain, sweepFrames,
                 100 * sweepHitShare[sweepStep], sweepAvgTags[sweepStep]);
         sweepStep++;
         if (sweepStep < SWEEP_EXPOSURES_MS.length) {
@@ -178,7 +181,7 @@ public class HiveVisionTest extends ModularOpMode {
         // A setting the camera refuses is skipped (its row stays at 0 frames); the sweep only stops when the camera
         // refuses every one of them.
         while (sweepStep < SWEEP_EXPOSURES_MS.length
-                && !hive.setExposure(SWEEP_EXPOSURES_MS[sweepStep], HiveVisionSubsystem.gain)) {
+                && !hive.setExposure(SWEEP_EXPOSURES_MS[sweepStep], sweepGain)) {
             com.qualcomm.robotcore.util.RobotLog.dd("HiveTest", "sweep: the camera refused %s", exposureName(SWEEP_EXPOSURES_MS[sweepStep]));
             sweepFrameCount[sweepStep] = 0;
             sweepHitShare[sweepStep] = 0;
@@ -216,13 +219,13 @@ public class HiveVisionTest extends ModularOpMode {
             }
         }
         suggestedMs = working.isEmpty() ? Double.NaN : working.get(Math.min(1, working.size() - 1));
-        hive.setExposure(HiveVisionSubsystem.exposureMs, HiveVisionSubsystem.gain);
+        hive.setExposure(hive.getExposureMs(), hive.getGain());
         com.qualcomm.robotcore.util.RobotLog.dd("HiveTest", "sweep done: suggested %s",
                 Double.isNaN(suggestedMs) ? "none (no fixed exposure read tags in 95 % of frames)" : exposureName(suggestedMs));
     }
 
     private void showSweep() {
-        telemetry.addData("Exposure in use", HiveVisionSubsystem.getCameraSettingText());
+        telemetry.addData("Exposure in use", hive.getCameraSettingText());
         if (!saveMessage.isEmpty()) telemetry.addLine(saveMessage);
         if (sweepFailed) telemetry.addLine("SWEEP NOT POSSIBLE: camera not streaming, or it has no exposure control");
         if (sweepStep >= 0) {
@@ -231,7 +234,7 @@ public class HiveVisionTest extends ModularOpMode {
         }
         if (sweepDone || sweepStep > 0) {
             int shown = sweepDone ? SWEEP_EXPOSURES_MS.length : sweepStep;
-            telemetry.addLine("exposure : frames with tags : tags read (of 4)   at gain " + HiveVisionSubsystem.gain);
+            telemetry.addLine("exposure : frames with tags : tags read (of 4)   at gain " + sweepGain);
             for (int i = 0; i < shown; i++) {
                 telemetry.addLine(String.format("%7s : %3.0f %% of %2d : %.1f%s", exposureName(SWEEP_EXPOSURES_MS[i]),
                         100 * sweepHitShare[i], sweepFrameCount[i], sweepAvgTags[i],

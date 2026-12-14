@@ -309,7 +309,6 @@ public class AutoMenuAutonomous extends ModularOpMode {
                 //    when the look after the volley starts.
                 new InstantTask(() -> hive.setMode(Mode.FAST)),
                 tasks.autoGetLaunchAllTask(FIRST_VOLLEY_GATE_OPEN_MS),
-                new InstantTask(() -> hive.saveFrame("hive-start-spot")),
 
                 // 1b. Look at the Hive from the start spot (HiveStartLook). Camera OFF afterwards.
                 new InstantTask(startLook::begin),
@@ -356,7 +355,6 @@ public class AutoMenuAutonomous extends ModularOpMode {
                 // 1. The camera is switched on (FAST) so that frames are coming in when the look starts.
                 new InstantTask(() -> hive.setMode(Mode.FAST)),
                 tasks.autoGetLaunchAllTask(FIRST_VOLLEY_GATE_OPEN_MS),
-                new InstantTask(() -> hive.saveFrame("hive-start-spot")),
                 new InstantTask(startLook::begin),
                 new WaitUntilTask(startLook::isDone),
                 new InstantTask(() -> hive.setMode(Mode.OFF)),
@@ -396,7 +394,6 @@ public class AutoMenuAutonomous extends ModularOpMode {
                 new InstantTask(tipLook::begin),
                 new WaitUntilTask(this::flowerTipWaitDone),
                 new InstantTask(() -> {
-                    hive.saveFrame("hive-flower-wait");
                     hive.setMode(Mode.OFF);
                 }),
                 new DeferredTask(() -> flowerTipSeen
@@ -410,7 +407,7 @@ public class AutoMenuAutonomous extends ModularOpMode {
     /** Asked every loop while the Flower routine waits at its start spot: true once it knows whether to shoot
      *  (flowerTipSeen). The deadline is only checked when a look ends, so the last look is always finished. */
     private boolean flowerTipWaitDone() {
-        if (!hive.isConnected()) {   // no camera: shoot at the deadline, by the clock, as Red Flower does
+        if (!hive.isCameraWorking()) {   // no camera, or it sends no pictures: shoot at the deadline, by the clock, as Red Flower does
             if (runTimer.seconds() < FLOWER_TIP_DEADLINE_SEC) return false;
             return endFlowerTipWait(true, "no camera: shooting by the clock");
         }
@@ -538,11 +535,12 @@ public class AutoMenuAutonomous extends ModularOpMode {
         boolean looking = atSpot && turretSubsystem.isOnTarget();
         hive.setLookingAtHive(looking, aimedAt);
 
-        String report = !hive.isConnected() ? "camera not configured: Garden with Hive takes the Hive as not tipped"
+        String report = !hive.isCameraWorking() ? "no camera: Garden with Hive takes the Hive as not tipped"
                 : String.format("%s  up: %s  %s (%s)  ready: %s", hive.getMode(), hive.getTargetSide(), hive.getState(),
                         hive.getEvidence(), hive.isReadyToShoot() ? "YES" : "no");
         telemetry.addData("Hive", report);
-        if (hive.isConnected()) telemetry.addData("Hive camera exposure", HiveVisionSubsystem.getCameraSettingText());
+        telemetry.addData("Hive camera", hive.getCameraStatusText());   // always shown: a dead camera must be seen in INIT
+        if (hive.isConfigured()) telemetry.addData("Hive camera exposure", hive.getCameraSettingText());
         if (!startLook.getResultText().isEmpty()) telemetry.addData("Hive check", startLook.getResultText());
         if (!tipLook.getResultText().isEmpty()) telemetry.addData("Hive check", tipLook.getResultText());
         if (!flowerTipText.isEmpty()) telemetry.addData("Flower", flowerTipText);

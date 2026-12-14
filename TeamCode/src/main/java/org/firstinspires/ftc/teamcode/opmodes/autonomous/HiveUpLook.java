@@ -82,7 +82,7 @@ public class HiveUpLook {
     /** Ask every loop after begin(): true once the look has its answer (see isUp()). */
     public boolean isDone() {
         if (done) return true;
-        if (!hive.isConnected()) return end(true, "no camera: taken as up");
+        if (!hive.isCameraWorking()) return end(true, "no camera (" + hive.getCameraStatusText() + "): taken as up");
 
         double t = timer.seconds();
         if (t >= SKIP_SEC && hive.getFramesProcessed() != lastFrame) {   // at most one camera frame a loop

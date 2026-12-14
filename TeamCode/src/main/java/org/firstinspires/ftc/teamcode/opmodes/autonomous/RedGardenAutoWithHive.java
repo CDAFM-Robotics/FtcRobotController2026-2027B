@@ -219,7 +219,6 @@ public class RedGardenAutoWithHive extends ModularOpMode {
                 //    frames are coming in when the look after the volley starts.
                 new InstantTask(() -> hive.setMode(Mode.FAST)),
                 tasks.autoGetLaunchAllTask(FIRST_VOLLEY_GATE_OPEN_MS),
-                new InstantTask(() -> hive.saveFrame("hive-start-spot")),   // picture from the start spot, to look at after the run
 
                 // 1b. Look at the Hive from the start spot (Dec 9, 23:40): see beginStartLook(). Camera OFF afterwards.
                 new InstantTask(this::beginStartLook),
@@ -328,7 +327,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
 
     /** Asked every loop after the first volley: true once the start-spot look has its answer (in startTipped). */
     private boolean startLookDone() {
-        if (!hive.isConnected()) {
+        if (!hive.isCameraWorking()) {
             endStartLook(false, "no camera: taken as not tipped");
             return true;
         }
@@ -434,7 +433,7 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         confirmSide = aimedAt();
         confirmedUp = false;
         confirmDoubtful = false;
-        if (!hive.isConnected()) {
+        if (!hive.isCameraWorking()) {
             confirmActive = false;
             confirmedUp = true;
             confirmText = "no camera: taken as up";
@@ -550,11 +549,12 @@ public class RedGardenAutoWithHive extends ModularOpMode {
         hive.setLookingAtHive(looking, aimedAt);
         updateConfirm();
 
-        String report = !hive.isConnected() ? "camera not configured: shoots from the corner, as Red Garden"
+        String report = !hive.isCameraWorking() ? "no camera: shoots from the corner, as Red Garden"
                 : String.format("%s  up: %s  %s (%s)  ready: %s", hive.getMode(), hive.getTargetSide(), hive.getState(),
                         hive.getEvidence(), hive.isReadyToShoot() ? "YES" : "no");
         telemetry.addData("Hive", report);
-        if (hive.isConnected()) telemetry.addData("Hive camera exposure", HiveVisionSubsystem.getCameraSettingText());
+        telemetry.addData("Hive camera", hive.getCameraStatusText());   // always shown: a dead camera must be seen in INIT
+        if (hive.isConfigured()) telemetry.addData("Hive camera exposure", hive.getCameraSettingText());
         if (confirmActive) telemetry.addLine("Hive: look in progress");
         if (!hiveCheckResults.isEmpty()) telemetry.addData("Hive checks", hiveCheckResults);
 

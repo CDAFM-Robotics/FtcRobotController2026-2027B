@@ -23,8 +23,8 @@ import java.util.function.Supplier;
  *     in a row (the start value is the median of the readings in the first START_BASELINE_SEC); or
  *   - the cell's tags have been out of sight for START_TAGS_LOST_SEC with the flywheel below START_LOOK_WHEEL_MAX
  *     (the camera loses the tags while the wheel is fast; after a volley it is below 900 in about 0.8 s).
- * If neither happens by the end of the look the Hive counts as not tipped. With no camera there is no wait and the
- * answer is "not tipped".
+ * If neither happens by the end of the look the Hive counts as not tipped. With no camera, or a camera that is not
+ * delivering pictures (HiveVisionSubsystem.isCameraWorking), there is no wait and the answer is "not tipped".
  *
  * Use: begin() once, then isDone() every loop until it is true, then isTipped(). The caller switches the camera to
  * FAST before the volley and OFF afterwards.
@@ -79,8 +79,8 @@ public class HiveStartLook {
     /** Ask every loop after begin(): true once the look has its answer (see isTipped()). */
     public boolean isDone() {
         if (done) return true;
-        if (!hive.isConnected()) {
-            end(false, "no camera: taken as not tipped");
+        if (!hive.isCameraWorking()) {   // not configured, failed to open, or no pictures arriving (Dec 12)
+            end(false, "no camera (" + hive.getCameraStatusText() + "): taken as not tipped");
             return true;
         }
         double t = timer.seconds();
